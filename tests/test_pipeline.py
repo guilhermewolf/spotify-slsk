@@ -342,6 +342,22 @@ class TestStartupReconciliation:
 
         assert writes == [], "re-wrote a row whose stored path was already correct"
 
+    def test_reconcile_keeps_the_heartbeat_alive(
+        self, conn, monkeypatch, sandbox_dirs
+    ):
+        # A big playlist reconciles for minutes; without a heartbeat per row the
+        # Docker healthcheck restarted the container mid-reconcile, forever.
+        _, playlists = sandbox_dirs
+        _seed(conn, "t1")
+        _seed(conn, "t2")
+        (playlists / "pl_x").mkdir()
+        beats = []
+        monkeypatch.setattr(reconcile, "touch_heartbeat", lambda: beats.append(1))
+
+        reconcile.startup_check(conn, "pl_x")
+
+        assert len(beats) == 2
+
 
 class TestDurationSync:
     def test_new_tracks_store_duration_and_old_rows_are_backfilled(self, conn):

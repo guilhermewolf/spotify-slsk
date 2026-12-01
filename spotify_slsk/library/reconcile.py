@@ -20,6 +20,7 @@ from ..matching.tracks import (
     _split_artists,
     _tokenize,
 )
+from ..runtime_state import touch_heartbeat
 
 
 def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
@@ -91,6 +92,10 @@ def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
     missing = 0
 
     for row in rows:
+        # A big playlist takes minutes here, longer than HEARTBEAT_STALE_SECONDS
+        # summed over all playlists: without this the healthcheck restarted the
+        # container mid-reconcile, forever, and no cycle ever ran.
+        touch_heartbeat()
         # tuple indices aligned with the SELECT above
         track_id = row[0]
         track_name = row[1] or ""

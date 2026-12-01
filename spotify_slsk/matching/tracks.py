@@ -14,6 +14,7 @@ search-phase rules in `matching.candidates`.
 from __future__ import annotations
 
 import difflib
+import functools
 import logging
 import re
 import sqlite3
@@ -45,6 +46,7 @@ def _strip_brackets(s: str) -> str:
     # remove [stuff], (stuff), {stuff}
     return re.sub(r"[\[\(\{].*?[\]\)\}]", " ", s)
 
+@functools.lru_cache(maxsize=8192)
 def _clean_title(s: str) -> str:
     s = (s or "")
     s = _strip_brackets(s).lower()
@@ -55,6 +57,7 @@ def _clean_title(s: str) -> str:
         s = re.sub(rf"\b{re.escape(phrase)}\b", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 
+@functools.lru_cache(maxsize=8192)
 def _norm(s: str) -> str:
     s = (s or "").lower().strip()
     s = re.sub(r"[-_\.]+", " ", s)
@@ -74,6 +77,13 @@ def _split_artists(artist_str: str) -> set:
 
 def _similar(a: str, b: str) -> float:
     return difflib.SequenceMatcher(a=_norm(a), b=_norm(b)).ratio()
+
+def _similar_at_least(a: str, b: str, threshold: float) -> bool:
+    """`_similar(a, b) >= threshold`, rejecting early on difflib's cheap upper
+    bounds: ratio() is what made startup reconciliation take minutes per playlist."""
+    sm = difflib.SequenceMatcher(a=_norm(a), b=_norm(b))
+    return (sm.real_quick_ratio() >= threshold and sm.quick_ratio() >= threshold
+            and sm.ratio() >= threshold)
 
 def _artists_overlap(a: str, b: str) -> bool:
     A = _split_artists(a)
@@ -253,17 +263,14 @@ def _looks_like_match(track_name: str, track_artist: str, file_title: str, file_
             return True
 
     # --- Fuzzy backup ---
-    name_title = _similar(track_name, file_title)
-    name_stem  = _similar(track_name, file_stem)
-    artist_sim = _similar(track_artist, file_artist) if (track_artist and file_artist) else 0.0
-
-    if name_title >= 0.78 and artist_sim >= 0.50:
-        return True
-    if name_stem  >= 0.83 and artist_sim >= 0.50:
-        return True
-
+    if track_artist and file_artist:
+        if _similar_at_least(track_artist, file_artist, 0.50) and (
+            _similar_at_least(track_name, file_title, 0.78)
+            or _similar_at_least(track_name, file_stem, 0.83)
+        ):
+            return True
     # Title-only last resort when artist data absent
-    if (not track_artist or not file_artist) and max(name_title, name_stem) >= 0.90:
+    elif _similar_at_least(track_name, file_title, 0.90) or _similar_at_least(track_name, file_stem, 0.90):
         return True
 
     return False
@@ -280,7 +287,8 @@ def _find_best_local_match(file_index, track_name: str, track_artist: str):
 
     for item in file_index:
         # compute plausibility
-        plausible = _looks_like_match(track_name, track_artist, item["title"], item["artist"], item["stem"])
+        if not _looks_like_match(track_name, track_artist, item["title"], item["artist"], item["stem"]):
+            continue
 
         # score components
         title_score = _similar(track_name, item["title"])
@@ -295,11 +303,10 @@ def _find_best_local_match(file_index, track_name: str, track_artist: str):
         logging.debug(
             f"[startup] candidate score for '{track_name}' / '{track_artist}': "
             f"path='{item['path']}', title='{item['title']}', artist='{item['artist']}', "
-            f"title_score={title_score:.2f}, stem_score={stem_score:.2f}, artist_hit={artist_hit:.0f}, "
-            f"plausible={plausible}"
+            f"title_score={title_score:.2f}, stem_score={stem_score:.2f}, artist_hit={artist_hit:.0f}"
         )
 
-        if plausible and score > best_score:
+        if score > best_score:
             best_score = score
             best = item["path"]
 
