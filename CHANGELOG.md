@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.1](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.0...v2.1.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **reconcile:** heartbeat during startup reconciliation and speed up the local matcher ([1e70c42](https://github.com/guilhermewolf/spotify-slsk/commit/1e70c42121301dc6189d43854cd8dee4ca1ce794))
+* **reconcile:** heartbeat during startup reconciliation and speed up the local matcher ([ccd5f8f](https://github.com/guilhermewolf/spotify-slsk/commit/ccd5f8f6abf7e953124349c19bdccc0b1118113a))
+
 ## [2.1.0](https://github.com/guilhermewolf/spotify-slsk/compare/v2.0.0...v2.1.0) (2026-10-16)
 
 
