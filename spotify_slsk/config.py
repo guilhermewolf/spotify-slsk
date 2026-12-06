@@ -184,6 +184,7 @@ WRITE_PLAYLIST_COVER = os.getenv("WRITE_PLAYLIST_COVER", "1") == "1"
 # Beatport as a second metadata source (metadata.beatport): DJ tags and the
 # length of the claimed mix. Scrapes www.beatport.com; off = no requests.
 BEATPORT_ENABLED = os.getenv("BEATPORT_ENABLED", "1") == "1"
+FLARESOLVERR_URL = os.getenv("FLARESOLVERR_URL", "")
 # Purge files in .quarantine/*/replaced/ older than this many days; 0 = never.
 RECYCLE_BIN_RETENTION_DAYS = int(os.getenv("RECYCLE_BIN_RETENTION_DAYS", "0"))
 # Health check: warn below this much free space on the playlists volume; 0 = off.
@@ -212,7 +213,7 @@ def reload(conn: sqlite3.Connection) -> None:
     global LIBRARY_SCAN_INTERVAL_HOURS, REQUIRED_TERMS, IGNORED_TERMS
     global EMBED_COVER_ART, FILE_NAME_TEMPLATE, LINK_MODE, RECYCLE_BIN_RETENTION_DAYS
     global WRITE_M3U, WRITE_PLAYLIST_COVER, MIN_FREE_SPACE_GB, BACKUP_RETENTION
-    global ACOUSTID_ENABLED, ACOUSTID_API_KEY, BEATPORT_ENABLED
+    global ACOUSTID_ENABLED, ACOUSTID_API_KEY, BEATPORT_ENABLED, FLARESOLVERR_URL
     try:
         MIN_MATCH_SCORE = float(get_setting(conn, "MIN_MATCH_SCORE", "0.62"))
     except (TypeError, ValueError) as e:
@@ -256,6 +257,7 @@ def reload(conn: sqlite3.Connection) -> None:
     WRITE_M3U = get_setting(conn, "WRITE_M3U", "1") == "1"
     WRITE_PLAYLIST_COVER = get_setting(conn, "WRITE_PLAYLIST_COVER", "1") == "1"
     BEATPORT_ENABLED = get_setting(conn, "BEATPORT_ENABLED", "1") == "1"
+    FLARESOLVERR_URL = get_setting(conn, "FLARESOLVERR_URL", "") or ""
     link_mode = get_setting(conn, "LINK_MODE", "hardlink")
     if link_mode in LINK_MODES:
         LINK_MODE = link_mode
@@ -353,6 +355,7 @@ SETTINGS_SPEC = [
     ("WRITE_M3U", "1", "Keep a '<playlist name>.m3u8' in each playlist folder: the downloaded tracks in Spotify playlist order, relative paths, UTF-8 (1 = on, 0 = off). Rewritten after each sync when it changed", "bool"),
     ("WRITE_PLAYLIST_COVER", "1", "Keep a cover.jpg (cover.png for PNG images) in each playlist folder from the Spotify playlist image, cached under data/artwork. A cover you put there yourself is never replaced (1 = on, 0 = off)", "bool"),
     ("BEATPORT_ENABLED", "1", "Look tracks up on Beatport (scraped from www.beatport.com, at most once per track, cached; a miss is retried after 6 h). A Beatport track counts only on an equal ISRC or the same title words, every Spotify artist credited and the same version. Used to write BPM, key, genre, label and catalog number into imported files, and to require an Extended/Original Mix file to be as long as Beatport's length of that mix instead of accepting any longer length (1 = on, 0 = off)", "bool"),
+    ("FLARESOLVERR_URL", "", "FlareSolverr endpoint, e.g. http://flaresolverr:8191. Beatport sits behind Cloudflare, which refuses plain requests from many networks; with this set a refused search is retried through FlareSolverr (about 10 s per search, once per track). Empty = no FlareSolverr", "url"),
     ("RECYCLE_BIN_RETENTION_DAYS", "0", "Files replaced by an upgrade or a manual grab go to the recycle bin, .quarantine/<playlist>/replaced/. When this is above 0, a daily step deletes those older than this many days (counted from when they were replaced). 0 = keep them forever. Files you quarantined yourself (.quarantine/<playlist>/) are never deleted automatically", "int0"),
     ("UI_AUTH_USERNAME", "", "Web UI login: with this and UI_AUTH_PASSWORD set, every page except /healthz asks for a login. Empty = no login (fine on loopback; put an authenticating proxy or this in front of anything wider)", "text"),
     ("UI_AUTH_PASSWORD", "", "Web UI password. Stored only as a salted hash; never shown or logged. Changing it logs every session out", "password"),

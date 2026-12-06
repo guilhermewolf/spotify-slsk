@@ -119,6 +119,9 @@ scan, no verdict never rejects), `REQUIRED_TERMS`, `IGNORED_TERMS`,
 cached; write BPM, key, genre, label and catalog number into imported files,
 and require an Extended/Original Mix to be as long as Beatport's length of
 that mix; only an equal ISRC or the same title, artists and version count),
+`FLARESOLVERR_URL` (Beatport is behind Cloudflare, which blocks plain requests
+from many networks; point this at a [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr)
+instance, e.g. `http://flaresolverr:8191`, and refused searches go through it),
 the notification settings, `UI_AUTH_USERNAME` / `UI_AUTH_PASSWORD`,
 `MIN_FREE_SPACE_GB` and `BACKUP_RETENTION` (see [Operations](#operations)).
 The quality profile has its own section on the same page.

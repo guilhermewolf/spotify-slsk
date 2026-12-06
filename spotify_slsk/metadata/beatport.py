@@ -13,6 +13,11 @@ Lookups run on the daemon thread only, at most once per track: matches are
 cached for good in `beatport_tracks`, a miss for MISS_TTL. Cloudflare
 (403/503), a timeout or an unparsable page is "unavailable": nothing is
 cached and Beatport is left alone for UNAVAILABLE_BACKOFF. Never raises.
+
+With FLARESOLVERR_URL set, a Cloudflare answer (403/503) is retried through
+FlareSolverr (a headless browser that passes the challenge, ~10 s a search).
+Its clearance cookie is not reused: Cloudflare ties it to the browser's TLS
+fingerprint, and a plain GET carrying it was still refused (measured live).
 """
 from __future__ import annotations
 
@@ -44,6 +49,7 @@ TIMEOUT = 10  # not interruptible: keeps a SIGTERM mid-request inside the 15 s s
 MIN_INTERVAL = 2.0
 MISS_TTL = 6 * 3600
 UNAVAILABLE_BACKOFF = 1800
+SOLVER_TIMEOUT = 60  # a challenge solve takes seconds; a SIGTERM mid-solve only loses that search
 
 _NEXT_DATA_RE = re.compile(
     r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL
@@ -139,18 +145,36 @@ def search(artists: str, title: str) -> list[BeatportTrack] | None:
         return None
     _last_request = time.monotonic()
     try:
-        resp = requests.get(
-            SEARCH_URL, params={"q": search_query(artists, title)},
-            headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, allow_redirects=False,
-        )
-        tracks = parse_search_page(resp.text) if resp.status_code == 200 else None
-        why = f"HTTP {resp.status_code}" if resp.status_code != 200 else "no search results on the page"
+        status, html = _fetch(SEARCH_URL, {"q": search_query(artists, title)})
+        tracks = parse_search_page(html) if status == 200 else None
+        why = f"HTTP {status}" if status != 200 else "no search results on the page"
     except Exception as e:
         tracks, why = None, type(e).__name__
     if tracks is None and not slskd_client.shutting_down():
         logging.warning(f"Beatport unavailable ({why}); not asking again for {UNAVAILABLE_BACKOFF // 60} min")
         _unavailable_until = time.monotonic() + UNAVAILABLE_BACKOFF
     return tracks
+
+
+def _fetch(url: str, params: dict[str, str]) -> tuple[int, str]:
+    """GET a Beatport page directly, then through FlareSolverr when
+    Cloudflare refuses and FLARESOLVERR_URL is set."""
+    resp = requests.get(
+        url, params=params, headers={"User-Agent": USER_AGENT},
+        timeout=TIMEOUT, allow_redirects=False,
+    )
+    solver = (config.FLARESOLVERR_URL or "").rstrip("/")
+    if resp.status_code not in (403, 503) or not solver:
+        return resp.status_code, resp.text
+    full_url = requests.Request("GET", url, params=params).prepare().url
+    solved = requests.post(
+        f"{solver}/v1", timeout=SOLVER_TIMEOUT + 5,
+        json={"cmd": "request.get", "url": full_url, "maxTimeout": SOLVER_TIMEOUT * 1000},
+    ).json()
+    solution = solved.get("solution") or {}
+    if solved.get("status") != "ok" or not solution.get("response"):
+        return int(solution.get("status") or resp.status_code), ""
+    return int(solution.get("status") or 200), solution["response"]
 
 
 def matches(track: BeatportTrack, row: dict[str, Any]) -> bool:
