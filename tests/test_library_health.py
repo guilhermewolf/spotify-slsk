@@ -96,6 +96,36 @@ class TestVerifyFile:
         assert ok["problems"] == []
         assert bad["problems"] == ["title_artist_mismatch"]
 
+    def test_wrong_name_and_wrong_length_flag_a_correctly_tagged_file(self, conn, sandbox_dirs, tags):
+        # Prod: imported for "Club - Gabe Remix" and tagged with its Spotify
+        # tags, so only the name and the length still tell the truth.
+        _, pl = sandbox_dirs
+        fname = "01 - Working Men's Club - Widow (Gabe Gurnsey Remix)(Explicit).flac"
+        r = _problems(conn, pl, tags, "t1", "Club - Gabe Remix", "Fabø, Gabe", fname,
+                      ("Club - Gabe Remix", "Fabø, Gabe", 380.0, None))
+        assert r["problems"] == ["version_mismatch", "duration_off"]
+        assert r["evidence"]["reasons"]["version_mismatch"] == (
+            "filename: version mismatch (by gabe gurnsey vs expected gabe)"
+        )
+
+    @pytest.mark.parametrize("fname,length", [
+        ("Other - Song.flac", 200.0),            # wrong name, right length
+        ("01 Heart To Find.flac", 260.0),        # only the artist missing
+        ("Mat Joe - Heart To Find.flac", 260.0),  # right name, wrong length
+        ("b.flac", 260.0),                       # a name with no words
+    ])
+    def test_one_signal_alone_is_not_a_wrong_song(self, conn, sandbox_dirs, tags, fname, length):
+        _, pl = sandbox_dirs
+        r = _problems(conn, pl, tags, "t1", "Heart To Find", "Mat Joe", fname,
+                      ("Heart To Find", "Mat Joe", length, None))
+        assert "title_artist_mismatch" not in r["problems"]
+
+    def test_longer_cut_allowance_applies(self, conn, sandbox_dirs, tags):
+        _, pl = sandbox_dirs
+        r = _problems(conn, pl, tags, "t1", "Heart To Find", "Mat Joe",
+                      "Other - Song (Extended Mix).flac", ("Heart To Find", "Mat Joe", 400.0, None))
+        assert r["problems"] == []
+
     def test_missing_file(self, conn, sandbox_dirs, tags):
         _, pl = sandbox_dirs
         f = _add(conn, pl, "t1", "Heart To Find", "Mat Joe", "a.mp3")

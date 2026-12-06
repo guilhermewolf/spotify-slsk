@@ -27,7 +27,9 @@ from .normalize import (
     credited_names,
     expected_title_tokens,
     fold,
+    remixer_mismatch,
     strip_web_noise,
+    version_credits,
     version_keywords,
     version_mismatch,
     version_tier,
@@ -218,16 +220,22 @@ def filename_match(path: str, expected_title: str, expected_artist: str) -> tupl
         return coverage, "title words only in the artist name"
     if coverage < MIN_TITLE_COVERAGE:
         return coverage, f"title coverage {coverage:.2f} < {MIN_TITLE_COVERAGE}"
+    # A different version (remix/live/... on one side only, or another
+    # remixer) is never usable. Checked before the artist, so the library
+    # scan can tell a wrong version from a name that only omits the artist.
+    if version_mismatch(expected_title, stem, expected_artist):
+        if remixer_mismatch(expected_title, stem):
+            got = " / ".join(", ".join(sorted(c)) for c in version_credits(stem, expected_title))
+            want = ", ".join(sorted(frozenset().union(*version_credits(expected_title, expected_title))))
+            return coverage, f"version mismatch (by {got} vs expected {want})"
+        got = ", ".join(sorted(version_keywords(stem, expected_artist))) or "none"
+        want = ", ".join(sorted(version_keywords(expected_title, expected_artist))) or "none"
+        return coverage, f"version mismatch ({got} vs expected {want})"
     if not any(
         artist_in(n, base_folded) or artist_in(n, folder_folded)
         for n in artist_names
     ):
         return coverage, "artist not in filename or folder"
-    # A different version (remix/live/... on one side only) is never usable.
-    if version_mismatch(expected_title, stem, expected_artist):
-        got = ", ".join(sorted(version_keywords(stem, expected_artist))) or "none"
-        want = ", ".join(sorted(version_keywords(expected_title, expected_artist))) or "none"
-        return coverage, f"version mismatch ({got} vs expected {want})"
     return coverage, None
 
 

@@ -109,6 +109,11 @@ WRONG_CANDIDATES = [
      "@@abc\\music\\Рахманинов\\Vespers (All-Night Vigil)\\06 Ave Maria.flac"),
     ("Dream", "Kris m", "Kris M A Real Bad Dream.flac"),
     ("Get Lucky", "Daft Punk", "Daft Punk - Get Lucky (DMC Hotmix).mp3"),
+    # Another remixer whose name starts with the expected one (prod 2026-12).
+    ("Club - Gabe Remix", "Fabø, Gabe",
+     "01 - Working Men's Club - Widow (Gabe Gurnsey Remix)(Explicit).flac"),
+    ("Club - Gabe Remix", "Fabø, Gabe", "Fabø - Club (Gabe Gurnsey Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu & Other Remix).flac"),
 ]
 
 
@@ -123,6 +128,9 @@ RIGHT_CANDIDATES = [
     ("Get Lucky (feat. Pharrell Williams)", "Daft Punk", "Daft Punk - Get Lucky.flac"),
     # A remixer's name in the title may sit inside the remix credit.
     ("Club - Gabe Remix", "Fabø, Gabe", "Fabø - Club (Gabe Remix).flac"),
+    # Two credited segments: no single file segment holds both names.
+    ("Title - Gabe Remix - Dave Edit", "Art", "Art - Title - Gabe Remix - Dave Edit.flac"),
+    ("Blue Monday - Gabe Remix - Kris M Mix", "Art", "Art - Blue Monday (Gabe Remix) (Kris M Mix).flac"),
     ("Love", "Love Regenerator", "Love Regenerator - Love.flac"),
     ("Get Lucky", "Daft Punk, Pharrell Williams",
      "Daft Punk feat. Pharrell Williams - Get Lucky.flac"),
@@ -151,6 +159,16 @@ RIGHT_CANDIDATES = [
     ("The Scoop", "Format:B", "FormatB - The Scoop (Original Mix).flac"),
     ("Get Lucky", "Daft Punk",
      "Daft Punk, Pharrell Williams, Nile Rodgers - Get Lucky - USQX91300108.flac"),
+    # The same remixer, however the name spells the credit.
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Extended Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra - Super Flu Remix.flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "01 Azzecca - Mantra Super Flu RMX.flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Remix) [Radio Edit].flac"),
+    ("Song - Walker & Royce Remix", "Artist", "Artist - Song (Walker and Royce Remix).flac"),
+    ("Song - Walker & Royce Remix", "Artist", "Artist - Song (Walker x Royce Remix).flac"),
+    ("Song - Kris M Remix", "Artist", "Artist - Song (Kris M (UK) Remix).flac"),
+    ("Song - Noisia VIP", "Artist", "Artist - Song (Noisia VIP Mix).flac"),
 ]
 
 
@@ -231,6 +249,7 @@ WRONG_TAGS = [
     ("Heart To Find (Dub)", "Mat Joe", "Heart To Find", "Mat Joe"),
     ("Heart To Find (Instrumental)", "Mat Joe", "Heart To Find", "Mat Joe"),
     ("A Real Bad Dream", "Kris m", "Dream", "Kris m"),
+    ("Club (Gabe Gurnsey Remix)", "Fabø", "Club - Gabe Remix", "Fabø, Gabe"),
 ]
 
 RIGHT_TAGS = [
@@ -248,6 +267,10 @@ RIGHT_TAGS = [
      "The Beatles"),
     ("Cold Outside (Kris M Remix)", "Toxic Wraith",
      "Cold Outside - Kris m Remix", "Toxic Wraith"),
+    ("Mantra (Super Flu Remix)", "Azzecca", "Mantra - Super Flu Remix", "Azzecca"),
+    ("Club - Gabe Remix", "Fabø, Gabe", "Club - Gabe Remix", "Fabø, Gabe"),
+    ("Title - Gabe Remix - Dave Edit", "Art", "Title - Gabe Remix - Dave Edit", "Art"),
+    ("Blue Monday (Gabe Remix) (Kris M Mix)", "Art", "Blue Monday - Gabe Remix - Kris M Mix", "Art"),
 ]
 
 
@@ -385,3 +408,16 @@ class TestContentWordGate:
     def test_candidate_side_rejects_swapped_word(self):
         assert filename_match("Artist - Get Up.flac", "Get Down", "Artist")[1] is not None
         assert filename_match("Get Up - Artist.flac", "Get Down", "Artist")[1] is not None
+
+
+@pytest.mark.parametrize("title", [t for t, _, _ in RIGHT_CANDIDATES] + [t for t, _, _, _ in RIGHT_TAGS]
+                         + ["Title - Gabe Remix - Dave Edit", "Song (Mono Mix) (Vocal Mix)"])
+def test_a_title_never_mismatches_itself(title):
+    from spotify_slsk.matching.normalize import version_mismatch
+    assert not version_mismatch(title, title)
+
+
+def test_a_missing_credit_segment_still_mismatches():
+    from spotify_slsk.matching.normalize import remixer_mismatch
+    assert remixer_mismatch("Title - Gabe Remix - Dave Edit", "Title (Gabe Remix)")
+    assert remixer_mismatch("Title - Gabe Remix - Dave Edit", "Title (Gabe Remix) (Bob Edit)")
