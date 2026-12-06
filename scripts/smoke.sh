@@ -26,6 +26,7 @@ docker run --rm --entrypoint sh "$IMAGE" -c '
     [ "$(id -u)" = "1000" ] || { echo "image runs as $(id -u), expected 1000"; exit 1; }
     python -c "import numpy, spotify_slsk.daemon, spotify_slsk.webui"
     flac --version
+    fpcalc -version
     for p in /app/.env /app/data /app/playlists /app/slsk_app; do
         if [ -e "$p" ]; then echo "build context leaked $p into the image"; exit 1; fi
     done

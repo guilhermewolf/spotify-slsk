@@ -45,6 +45,11 @@ _ISOLATED_ENV = {
     "SUBSONIC_URL": "",
     "SUBSONIC_USERNAME": "",
     "SUBSONIC_PASSWORD": "",
+    # Empty so a sourced .env cannot fingerprint against the real AcoustID.
+    "ACOUSTID_API_KEY": "",
+    # Off so no search test tries to scrape Beatport; tests/test_beatport.py
+    # switches it on with the HTTP boundary mocked.
+    "BEATPORT_ENABLED": "0",
     "LOGLEVEL": "CRITICAL",
     "LIB_LOGLEVEL": "CRITICAL",
 }
@@ -130,6 +135,20 @@ def _no_outbound_http(monkeypatch):
         )
 
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", _blocked)
+    # config was imported at collection, before the env above was forced.
+    from spotify_slsk import config
+
+    monkeypatch.setattr(config, "BEATPORT_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_acoustid_key(monkeypatch):
+    """config read ACOUSTID_API_KEY at import, possibly before the env
+    override above: blank it so the fingerprint check is off unless a test
+    turns it on (and mocks fpcalc and the lookup)."""
+    from spotify_slsk import config
+
+    monkeypatch.setattr(config, "ACOUSTID_API_KEY", "")
 
 
 @pytest.fixture

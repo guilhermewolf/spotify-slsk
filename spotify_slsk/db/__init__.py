@@ -3,6 +3,10 @@
 Split by table family; every public name is re-exported here so callers
 keep using ``from spotify_slsk import db`` / ``db.<name>``.
 """
+from .beatport import (
+    get_beatport,
+    save_beatport,
+)
 from .blocklist import (
     add_blocklist,
     is_blocklisted,
@@ -89,6 +93,8 @@ from .tracks import (
 )
 
 __all__ = [
+    "get_beatport",
+    "save_beatport",
     "list_task_rows",
     "pop_queued_tasks",
     "queue_task",

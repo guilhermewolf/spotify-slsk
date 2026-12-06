@@ -167,6 +167,9 @@ MAX_DURATION_DIFF_SECONDS = int(os.getenv("SLSKD_MAX_DURATION_DIFF_SECONDS", "15
 LOSSLESS_CHECK_ENABLED = os.getenv("LOSSLESS_CHECK_ENABLED", "1") == "1"
 LOSSLESS_FAKE_CUTOFF_HZ = int(os.getenv("LOSSLESS_FAKE_CUTOFF_HZ", "19500"))
 LOSSLESS_MIN_DROP_DB = int(os.getenv("LOSSLESS_MIN_DROP_DB", "15"))
+# AcoustID fingerprint check (importer/fingerprint.py); off without a key.
+ACOUSTID_ENABLED = os.getenv("ACOUSTID_ENABLED", "1") == "1"
+ACOUSTID_API_KEY = os.getenv("ACOUSTID_API_KEY", "")
 # Release terms (matching.candidates), applied to the full peer path before
 # any scoring. Empty = no filtering.
 REQUIRED_TERMS: Terms = _env_terms("REQUIRED_TERMS")
@@ -178,6 +181,9 @@ EMBED_COVER_ART = os.getenv("EMBED_COVER_ART", "1") == "1"
 # Playlist folder files (library.playlist_files).
 WRITE_M3U = os.getenv("WRITE_M3U", "1") == "1"
 WRITE_PLAYLIST_COVER = os.getenv("WRITE_PLAYLIST_COVER", "1") == "1"
+# Beatport as a second metadata source (metadata.beatport): DJ tags and the
+# length of the claimed mix. Scrapes www.beatport.com; off = no requests.
+BEATPORT_ENABLED = os.getenv("BEATPORT_ENABLED", "1") == "1"
 # Purge files in .quarantine/*/replaced/ older than this many days; 0 = never.
 RECYCLE_BIN_RETENTION_DAYS = int(os.getenv("RECYCLE_BIN_RETENTION_DAYS", "0"))
 # Health check: warn below this much free space on the playlists volume; 0 = off.
@@ -206,6 +212,7 @@ def reload(conn: sqlite3.Connection) -> None:
     global LIBRARY_SCAN_INTERVAL_HOURS, REQUIRED_TERMS, IGNORED_TERMS
     global EMBED_COVER_ART, FILE_NAME_TEMPLATE, LINK_MODE, RECYCLE_BIN_RETENTION_DAYS
     global WRITE_M3U, WRITE_PLAYLIST_COVER, MIN_FREE_SPACE_GB, BACKUP_RETENTION
+    global ACOUSTID_ENABLED, ACOUSTID_API_KEY, BEATPORT_ENABLED
     try:
         MIN_MATCH_SCORE = float(get_setting(conn, "MIN_MATCH_SCORE", "0.62"))
     except (TypeError, ValueError) as e:
@@ -244,8 +251,11 @@ def reload(conn: sqlite3.Connection) -> None:
         logging.warning(f"Bad numeric setting during refresh; using previous values: {e}")
     LOSSLESS_CHECK_ENABLED = get_setting(conn, "LOSSLESS_CHECK_ENABLED", "1") == "1"
     EMBED_COVER_ART = get_setting(conn, "EMBED_COVER_ART", "1") == "1"
+    ACOUSTID_ENABLED = get_setting(conn, "ACOUSTID_ENABLED", "1") == "1"
+    ACOUSTID_API_KEY = (get_setting(conn, "ACOUSTID_API_KEY", "") or "").strip()
     WRITE_M3U = get_setting(conn, "WRITE_M3U", "1") == "1"
     WRITE_PLAYLIST_COVER = get_setting(conn, "WRITE_PLAYLIST_COVER", "1") == "1"
+    BEATPORT_ENABLED = get_setting(conn, "BEATPORT_ENABLED", "1") == "1"
     link_mode = get_setting(conn, "LINK_MODE", "hardlink")
     if link_mode in LINK_MODES:
         LINK_MODE = link_mode
@@ -333,6 +343,8 @@ SETTINGS_SPEC = [
     ("LOSSLESS_CHECK_ENABLED", "1", "Spectrum-check downloaded FLAC/WAV files and reject lossy transcodes (1 = on, 0 = off)", "bool"),
     ("LOSSLESS_FAKE_CUTOFF_HZ", "19500", "A steep spectral drop below this frequency (Hz) marks a FLAC as a lossy transcode. 128-192 kbps MP3s cut at 16-19 kHz; MP3-320 at ~20 kHz is only flagged 'suspect'", "int1"),
     ("LOSSLESS_MIN_DROP_DB", "15", "How steep (dB over ~1 kHz) that drop must be. Lower catches more fakes but risks flagging dark-sounding real masters; measured margins are ~3-5 dB", "int1"),
+    ("ACOUSTID_ENABLED", "1", "Fingerprint each download (chromaprint) and ask AcoustID which recording it is; a confident different song is rejected, and the library scan flags 'Wrong song: fingerprint'. No verdict (unknown fingerprint, network error) never rejects. Needs ACOUSTID_API_KEY (1 = on, 0 = off)", "bool"),
+    ("ACOUSTID_API_KEY", "", "AcoustID application API key; a free one comes from https://acoustid.org/new-application. Empty = fingerprint check off (a secret: stored, never shown or logged)", "secret"),
     ("REQUIRED_TERMS", "", "A file's full peer path must contain at least one of these (comma-separated, case-insensitive; /regex/ allowed). Empty = no requirement", "terms"),
     ("IGNORED_TERMS", "", "Reject a file whose full peer path contains any of these, even when the title matches (comma-separated, case-insensitive; /regex/ allowed). Common: karaoke, instrumental, nightcore, sped up, 8d audio, /\\bcover\\b/. Plain terms match inside words ('live' matches 'Oliver'): use a /\\b...\\b/ regex for whole words", "terms"),
     ("EMBED_COVER_ART", "1", "Embed the Spotify album cover (largest size, cached under data/artwork) when tagging imported or re-tagged files (1 = on, 0 = off). A failed fetch never fails the import", "bool"),
@@ -340,6 +352,7 @@ SETTINGS_SPEC = [
     ("LINK_MODE", "hardlink", "A track already downloaded in another playlist (same Spotify id or ISRC) is linked into this playlist's folder instead of being searched and downloaded again. hardlink: no extra disk space, falls back to a copy across filesystems; copy: an independent file; off: always download. Removing one playlist's copy never affects the other", "choice:hardlink|copy|off"),
     ("WRITE_M3U", "1", "Keep a '<playlist name>.m3u8' in each playlist folder: the downloaded tracks in Spotify playlist order, relative paths, UTF-8 (1 = on, 0 = off). Rewritten after each sync when it changed", "bool"),
     ("WRITE_PLAYLIST_COVER", "1", "Keep a cover.jpg (cover.png for PNG images) in each playlist folder from the Spotify playlist image, cached under data/artwork. A cover you put there yourself is never replaced (1 = on, 0 = off)", "bool"),
+    ("BEATPORT_ENABLED", "1", "Look tracks up on Beatport (scraped from www.beatport.com, at most once per track, cached; a miss is retried after 6 h). A Beatport track counts only on an equal ISRC or the same title words, every Spotify artist credited and the same version. Used to write BPM, key, genre, label and catalog number into imported files, and to require an Extended/Original Mix file to be as long as Beatport's length of that mix instead of accepting any longer length (1 = on, 0 = off)", "bool"),
     ("RECYCLE_BIN_RETENTION_DAYS", "0", "Files replaced by an upgrade or a manual grab go to the recycle bin, .quarantine/<playlist>/replaced/. When this is above 0, a daily step deletes those older than this many days (counted from when they were replaced). 0 = keep them forever. Files you quarantined yourself (.quarantine/<playlist>/) are never deleted automatically", "int0"),
     ("UI_AUTH_USERNAME", "", "Web UI login: with this and UI_AUTH_PASSWORD set, every page except /healthz asks for a login. Empty = no login (fine on loopback; put an authenticating proxy or this in front of anything wider)", "text"),
     ("UI_AUTH_PASSWORD", "", "Web UI password. Stored only as a salted hash; never shown or logged. Changing it logs every session out", "password"),

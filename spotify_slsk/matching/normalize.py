@@ -140,9 +140,71 @@ def has_version_marker(text: str) -> str | None:
     return next((kw for kw in VERSION_KEYWORDS if kw in found), None)
 
 
+# "<X> Remix" and friends: the words before the last of these name who made
+# the version. Words in _CREDIT_FILLER around the name are not part of it
+# ("Super Flu Extended Remix", "Noisia VIP Mix", "Gabe's Remix").
+_CREDIT_KWS = frozenset({"remix", "mix", "edit", "rework", "vip", "dub"})
+_CREDIT_FILLER = _NEUTRAL_QUALIFIERS | _VERSION_WORDS | {"s"}
+_SEGMENT_SPLIT_RE = re.compile(r"\s+[-–—]\s+")
+_CREDIT_SEP_RE = re.compile(r" (?:and|x|vs|with) ")
+
+
+def _title_core(title: str) -> set[str]:
+    """Folded words of a title before its first " - " or bracket."""
+    head = re.split(r"\s+[-–—]\s+|[\(\[\{]", FEAT_RE.sub(" ", title or ""), maxsplit=1)[0]
+    return set(fold(head).split())
+
+
+def version_credits(text: str | None, title: str = "") -> list[frozenset[str]]:
+    """Who made each named version in `text`, one set of folded names per
+    bracket or " - " segment: "(Walker & Royce Remix)" -> {walker, royce}.
+    In an unbracketed segment the leading words of `title`'s core and track
+    numbers are dropped, so "Heart To Find Kris M Remix" credits Kris M.
+    Segments that name nobody ("(Original Mix)", "- Dub") are left out."""
+    core = _title_core(title)
+    text = ARTIST_DISAMBIGUATOR_RE.sub("", FEAT_RE.sub(" ", text or ""))
+    segments = [(m[1:-1], False) for m in BRACKETS_RE.findall(text)] + [
+        (seg, True) for seg in _SEGMENT_SPLIT_RE.split(BRACKETS_RE.sub(" - ", text))
+    ]
+    credits = []
+    for seg, bare in segments:
+        words = fold(re.sub(r"[&,;+]", " and ", seg)).split()
+        hits = [i for i, w in enumerate(words) if w in _CREDIT_KWS]
+        if not hits:
+            continue
+        words = words[:hits[-1]]
+        while words and (words[-1] in _CREDIT_FILLER or words[-1].isdigit()):
+            words.pop()
+        while words and (
+            words[0] in _NEUTRAL_QUALIFIERS or words[0].isdigit() or (bare and words[0] in core)
+        ):
+            words.pop(0)
+        names = frozenset(n for n in _CREDIT_SEP_RE.split(" ".join(words)) if n)
+        if names:
+            credits.append(names)
+    return credits
+
+
+def remixer_mismatch(expected_title: str, file_title: str) -> bool:
+    """True when both sides name who made the version and the file does not
+    name exactly the expected people: each expected segment's set must be a
+    segment of the file ("- Gabe Remix - Dave Edit"), or all of them together
+    one segment. Whole names: "Gabe" is not "Gabe Gurnsey". A side that names
+    nobody gives no verdict."""
+    expected = version_credits(expected_title, expected_title)
+    found = version_credits(file_title, expected_title)
+    if not expected or not found:
+        return False
+    return not (all(e in found for e in expected) or frozenset().union(*expected) in found)
+
+
 def version_mismatch(expected_title: str, file_title: str, artist: str = "") -> bool:
-    """True when the two sides declare different sets of version keywords."""
-    return version_keywords(expected_title, artist) != version_keywords(file_title, artist)
+    """True when the two sides declare different sets of version keywords,
+    or name different remixers (`remixer_mismatch`). Expected side first."""
+    return (
+        version_keywords(expected_title, artist) != version_keywords(file_title, artist)
+        or remixer_mismatch(expected_title, file_title)
+    )
 
 
 # DJ-oriented version preference. Lower = more preferred. Extended Mix is the

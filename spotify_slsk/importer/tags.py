@@ -16,7 +16,23 @@ from typing import Any
 from mutagen import File as MutagenFile
 from mutagen.aiff import AIFF
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2, TPOS, TRCK, TSRC, TXXX
+from mutagen.id3 import (
+    APIC,
+    ID3,
+    TALB,
+    TBPM,
+    TCON,
+    TDRC,
+    TIT2,
+    TKEY,
+    TPE1,
+    TPE2,
+    TPOS,
+    TPUB,
+    TRCK,
+    TSRC,
+    TXXX,
+)
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
@@ -106,14 +122,18 @@ def extract_metadata_from_file(file_path: str) -> tuple[str | None, str | None, 
 
 
 # The neutral tag keys, in display order. "track" is "n/total", "disc" "n".
+# The last five come from Beatport (metadata.beatport.file_tags).
 TAG_KEYS = (
     "title", "artist", "album", "album_artist", "track", "disc", "date",
-    "isrc", "spotify_track_id",
+    "isrc", "spotify_track_id", "bpm", "initial_key", "genre", "label",
+    "catalog_number",
 )
 TAG_LABELS = {
     "title": "Title", "artist": "Artist(s)", "album": "Album",
     "album_artist": "Album artist", "track": "Track", "disc": "Disc",
     "date": "Release date", "isrc": "ISRC", "spotify_track_id": "Spotify track id",
+    "bpm": "BPM", "initial_key": "Key", "genre": "Genre", "label": "Label",
+    "catalog_number": "Catalog number",
 }
 TAGGABLE_EXTS = (".mp3", ".flac", ".aiff", ".m4a")
 
@@ -123,14 +143,27 @@ _VORBIS = {
     "title": "title", "artist": "artist", "album": "album",
     "album_artist": "albumartist", "disc": "discnumber", "date": "date",
     "isrc": "isrc", "spotify_track_id": "spotify_track_id",
+    "bpm": "bpm", "initial_key": "initialkey", "genre": "genre", "label": "label",
+    "catalog_number": "catalognumber",
 }
 _ID3 = {
     "title": TIT2, "artist": TPE1, "album": TALB, "album_artist": TPE2,
     "track": TRCK, "disc": TPOS, "date": TDRC, "isrc": TSRC,
+    "bpm": TBPM, "initial_key": TKEY, "genre": TCON, "label": TPUB,
 }
-_MP4 = {"title": "\xa9nam", "artist": "\xa9ART", "album": "\xa9alb", "album_artist": "aART", "date": "\xa9day"}
-_MP4_FREEFORM = {"isrc": "----:com.apple.iTunes:ISRC", "spotify_track_id": "----:com.apple.iTunes:SPOTIFY_TRACK_ID"}
-_SPOTIFY_ID_TXXX = "SPOTIFY_TRACK_ID"
+_MP4 = {
+    "title": "\xa9nam", "artist": "\xa9ART", "album": "\xa9alb", "album_artist": "aART",
+    "date": "\xa9day", "genre": "\xa9gen",
+}
+_MP4_FREEFORM = {
+    "isrc": "----:com.apple.iTunes:ISRC",
+    "spotify_track_id": "----:com.apple.iTunes:SPOTIFY_TRACK_ID",
+    "initial_key": "----:com.apple.iTunes:initialkey",
+    "label": "----:com.apple.iTunes:LABEL",
+    "catalog_number": "----:com.apple.iTunes:CATALOGNUMBER",
+}
+# ID3 has no frame for these: TXXX with the description Picard uses.
+_ID3_TXXX = {"spotify_track_id": "SPOTIFY_TRACK_ID", "catalog_number": "CATALOGNUMBER"}
 
 
 def spotify_tags(row: dict[str, Any], isrc: str | None = None) -> Tags:
@@ -159,9 +192,10 @@ def _id3_write(tags_obj: Any, tags: Tags) -> None:
         if key in tags:
             tags_obj.delall(frame.__name__)
             tags_obj.add(frame(encoding=3, text=tags[key]))
-    if "spotify_track_id" in tags:
-        tags_obj.delall(f"TXXX:{_SPOTIFY_ID_TXXX}")
-        tags_obj.add(TXXX(encoding=3, desc=_SPOTIFY_ID_TXXX, text=tags["spotify_track_id"]))
+    for key, desc in _ID3_TXXX.items():
+        if key in tags:
+            tags_obj.delall(f"TXXX:{desc}")
+            tags_obj.add(TXXX(encoding=3, desc=desc, text=tags[key]))
 
 
 def _image_mime(data: bytes) -> str:
@@ -219,6 +253,8 @@ def write_tags(path: str, tags: Tags, cover: bytes | None = None) -> None:
             audio.tags["trkn"] = [(int(number), int(total or 0))]
         if "disc" in tags:
             audio.tags["disk"] = [(int(tags["disc"][0]), 0)]
+        if "bpm" in tags:
+            audio.tags["tmpo"] = [int(tags["bpm"][0])]
         if cover:
             fmt = MP4Cover.FORMAT_PNG if cover.startswith(b"\x89PNG") else MP4Cover.FORMAT_JPEG
             audio.tags["covr"] = [MP4Cover(cover, imageformat=fmt)]
@@ -254,9 +290,10 @@ def read_tags(path: str) -> tuple[Tags, bool]:
             frames = t.getall(frame.__name__)
             if frames:
                 tags[key] = _text(frames[0].text)
-        txxx = t.getall(f"TXXX:{_SPOTIFY_ID_TXXX}")
-        if txxx:
-            tags["spotify_track_id"] = _text(txxx[0].text)
+        for key, desc in _ID3_TXXX.items():
+            txxx = t.getall(f"TXXX:{desc}")
+            if txxx:
+                tags[key] = _text(txxx[0].text)
         has_cover = bool(t.getall("APIC"))
     elif isinstance(audio, MP4):
         for key, atom in {**_MP4, **_MP4_FREEFORM}.items():
@@ -267,6 +304,8 @@ def read_tags(path: str) -> tuple[Tags, bool]:
             tags["track"] = [f"{n}/{total}" if total else str(n)]
         if t.get("disk"):
             tags["disc"] = [str(t["disk"][0][0])]
+        if t.get("tmpo"):
+            tags["bpm"] = [str(t["tmpo"][0])]
         has_cover = bool(t.get("covr"))
     else:  # Vorbis comments
         for key, name in _VORBIS.items():

@@ -39,7 +39,7 @@ and CI all agree; the Makefile defaults to `python3.12`). Individual targets:
   findings rather than adding ignores.
 - `make typecheck` — mypy over `spotify_slsk/` (`ignore_missing_imports`,
   `check_untyped_defs`). Every public function is annotated; keep it that way.
-- `make test` — 960 tests. Fast (~10s); no network, no external services. The
+- `make test` — ~1040 tests. Fast (~10s); no network, no external services. The
   real-FLAC decode tests need the `flac` CLI (CI apt-installs it) and skip with
   a reason without it.
 - `make audit` — `pip-audit` against the pinned `requirements.txt`. Advisories
@@ -129,14 +129,17 @@ spotify_slsk/
                        tracks.py (local phase), quality.py (quality ladder + profile)
   importer/            tags.py (the one tagger: Spotify tags, read/diff, ISRC, audio length),
                        artwork.py (cached cover fetch), process.py (verify, tag, name,
-                       move, reject/delete/blocklist), audio_check.py (fake lossless)
+                       move, reject/delete/blocklist), audio_check.py (fake lossless),
+                       fingerprint.py (AcoustID identity check)
   library/             acquire.py (link or download + upgrade a track), reconcile.py
                        (startup_check), health.py (scan, quarantine, recycle bin),
                        naming.py (FILE_NAME_TEMPLATE), rename.py (rename existing files),
                        playlist_files.py (<name>.m3u8 + cover.jpg)
+  metadata/            beatport.py (scraped Beatport search: parse, strict match, cache, DJ tags)
   webui/               app factory + blueprints (templates/, static/)
 tests/                 pytest suite (conftest.py enforces isolation)
   fixtures/slskd/      slskd payloads in the real wire shape
+  fixtures/beatport/   a real (trimmed) Beatport search page with a decoy query
   fixtures/audio/      tiny silent mp3/flac/m4a/aiff + a cover, for real tag round trips
 ```
 
@@ -203,7 +206,7 @@ Docker `HEALTHCHECK` compares `HEARTBEAT_FILE` mtime against `HEARTBEAT_STALE_SE
 - **`slskd/search.py`** — query waterfall (multi-query + CJK passthrough; neutral release segments like "Radio Edit" / "Remastered 2011" are stripped from the title first, and every variant must keep a core title word — the album-stripping variant once produced "radio edit reber"), `_run_one_search` (server-side `responseLimit` early stop; the search is **always deleted in `finally`**), `search_and_download` (falls through on no *usable* candidates; records per-query search history), `download_and_verify`, and `interactive_search` (read-only, collect-everything, own client).
 - **`slskd/transfers.py`** — `grab_candidate`, the single enqueue/wait/verify step shared by auto and manual grabs (tried + history on any failure; blocklist only on definitive peer faults; a raised API error records nothing permanent), `wait_for_completion`, completion grace, `last_download`.
 - **`matching/`** — see "Matchers" under Gotchas. `normalize.py` (folding, artist splitting, version keywords/tiers — shared), `candidates.py` (`evaluate_candidates`: blocklist + release terms + quality profile + fixed 320 floor for MP3s with a known bitrate + effective-bitrate floor + FLAC plausibility + duration vs Spotify + the strict name rules in `filename_match`; returns every file with `accepted`, a human `reason`, `quality` and `quality_label`; `sort_candidates`: see Quality below), `tracks.py` (`score_track_match`, `_looks_like_match`, difflib helpers), `quality.py` (the ladder, `classify`, `quality_of_file`, `effective_quality`, `QualityProfile`; imports nothing from the package so `config` can use it).
-- **`importer/`** — `tags.py` is the single tagger: `spotify_tags(row, isrc)` builds a format-neutral `{key: [values]}` from a DB row (title, artists multi-value, album, album artist, track n/total, disc, release date, ISRC, Spotify track id; unknown fields are left out so nothing is blanked), `write_tags(path, tags, cover)` (raises; UI re-tag) maps it to Vorbis comments (FLAC + picture), ID3v2.4 (MP3/AIFF, APIC, `TXXX:SPOTIFY_TRACK_ID`) or MP4 atoms (M4A, `covr`, freeform ISRC/id), `tag_audio_file` (never raises; daemon), `read_tags`/`tag_diff` (the track page's preview), `extract_metadata_from_file`, `audio_length_seconds`, `read_isrc`/`normalize_isrc`. Imports are tagged from the verified Spotify row, not the peer's tags; on an ISRC conflict the file's ISRC is kept. `artwork.py`: `fetch_image(url, key)` — https on Spotify's image CDNs only (`*.scdn.co`, `*.spotifycdn.com`), no redirects, 10 s timeout, 10 MB cap, JPEG/PNG only, cached under `ARTWORK_CACHE_DIR` (default `./data/artwork`; conftest sandboxes it) with LRU eviction beyond 200 MB, failures negative-cached for 24 h (`<key>.fail`), never raises; `album_cover(row)`. `process.py`: `process_downloaded_file` (verify against the requested track, ISRC check, untagged filename+duration fallback, lossless check, tag, move, record verdict) and `_reject_and_log` (the only place a downloaded file is deleted). `audio_check.py`: the fake-lossless detector (see Validation below).
+- **`importer/`** — `tags.py` is the single tagger: `spotify_tags(row, isrc)` builds a format-neutral `{key: [values]}` from a DB row (title, artists multi-value, album, album artist, track n/total, disc, release date, ISRC, Spotify track id; unknown fields are left out so nothing is blanked), `write_tags(path, tags, cover)` (raises; UI re-tag) maps it to Vorbis comments (FLAC + picture), ID3v2.4 (MP3/AIFF, APIC, `TXXX:SPOTIFY_TRACK_ID`) or MP4 atoms (M4A, `covr`, freeform ISRC/id), `tag_audio_file` (never raises; daemon), `read_tags`/`tag_diff` (the track page's preview), `extract_metadata_from_file`, `audio_length_seconds`, `read_isrc`/`normalize_isrc`. Imports are tagged from the verified Spotify row, not the peer's tags; on an ISRC conflict the file's ISRC is kept. `artwork.py`: `fetch_image(url, key)` — https on Spotify's image CDNs only (`*.scdn.co`, `*.spotifycdn.com`), no redirects, 10 s timeout, 10 MB cap, JPEG/PNG only, cached under `ARTWORK_CACHE_DIR` (default `./data/artwork`; conftest sandboxes it) with LRU eviction beyond 200 MB, failures negative-cached for 24 h (`<key>.fail`), never raises; `album_cover(row)`. `process.py`: `process_downloaded_file` (verify against the requested track, ISRC check, untagged filename+duration fallback, lossless check, tag, move, record verdict) and `_reject_and_log` (the only place a downloaded file is deleted). `audio_check.py`: the fake-lossless detector (see Validation below). `fingerprint.py`: AcoustID identity check (see Fingerprint below).
 - **`library/`** — `acquire.py`: `link_existing_copy` (cross-playlist dedupe, below), `handle_track_download`, `try_upgrade_track` (better version tier; below-cutoff quality upgrade; replaces a *suspect* lossless file with a lossless copy). `reconcile.py`: `startup_check` and its local file index (non-destructive). `health.py`: `verify_file`/`scan_step` (the report-only library health scan), `quarantine_track` and `retire_replaced_file` (daemon only), `purge_recycle_bin`, `backfill_qualities` (bounded per-cycle quality read). `naming.py`: `file_name(template, row, original, quality)`, `validate_template`, `safe_name`. `rename.py`: `rename_plan` (preview) and `apply_rename` (daemon only). `playlist_files.py`: `write_playlist_files` (daemon, after each playlist; never raises).
 - **`tasks.py`**, **`healthchecks.py`**, **`notifications.py`**, **`backup.py`** — see "Operations" below.
 - **`db/`** — SQLite persistence, split by table family and re-exported from `db/__init__.py`. WAL mode + `busy_timeout=5000` + `PRAGMA user_version` migrations (`db/connection.py`). Per-playlist dynamic tables (`pl_<sanitized_name>` + `pl_<…>_tried`) plus a global `playlists_meta` catalogue keyed by Spotify id, a global `settings` key-value bag, a global `blocklist` (peer files, or whole peers when `filename` is NULL), a global `history` event log and a global `file_checks` table (validation verdicts, `db/checks.py`). `get_setting(conn, key, default)` prefers DB, falls back to env, then default — so any env var becomes a mutable setting for free.
@@ -336,7 +339,7 @@ confused deputy, so:
   hash so a password change logs other sessions out. Lockout recovery:
   `DELETE FROM settings WHERE key IN ('UI_AUTH_USERNAME','_ui_auth_password_hash')`.
 - **Secrets in settings** (`kind` `secret`/`password`: `WEBHOOK_HEADER_VALUE`,
-  `SUBSONIC_PASSWORD`, `UI_AUTH_PASSWORD`) are never rendered (password input,
+  `SUBSONIC_PASSWORD`, `ACOUSTID_API_KEY`, `UI_AUTH_PASSWORD`) are never rendered (password input,
   `••••`, blank keeps, explicit clear checkbox) and never logged. Notification
   failures log the HTTP status or the exception *type* only
   (`notifications.safe_error`): requests' messages contain the full URL, and
@@ -374,7 +377,7 @@ unnormalised.
   message}`. Local, run per request (cheap): `downloads_dir`/`playlists_dir`
   (exist + writable), `disk_space` (`MIN_FREE_SPACE_GB`), `heartbeat`,
   `last_cycle` (warn after 48 h — backlog cycles are long), `flac_binary`
-  (when the lossless check is on), `db_integrity` (the daily task's last
+  (when the lossless check is on), `fpcalc_binary` (when AcoustID is on), `db_integrity` (the daily task's last
   result), `ui_auth` (warn: bound beyond loopback with no login — the
   in-container 0.0.0.0 default included, since only the port mapping decides
   reachability). Remote, daemon only (`refresh_remote`, uses the daemon's
@@ -437,7 +440,7 @@ unnormalised.
    a re-search, not ban a good file for every track. Our wait timeout,
    "Queued, Remotely" stalls, slskd not listing the transfer yet, a file not
    found afterwards, a wrong-track mismatch ("no match"/"low score"/filename or
-   Spotify-duration miss), shutdown and reconcile never blocklist: the same file
+   Spotify-duration miss, a fingerprint mismatch), shutdown and reconcile never blocklist: the same file
    can be right for another track, and a global ban would hide it there.
 7. **Completion grace.** slskd can report "Completed, Succeeded" while the file
    is still under `/downloads/incomplete/`. `find_file_in_downloads` never
@@ -544,11 +547,14 @@ see `SETTINGS_SPEC` and `validate_setting` in `spotify_slsk/config.py`:
   pruned by the daily housekeeping task), `UPGRADE_CHECK_INTERVAL_HOURS` (168),
   `LOSSLESS_CHECK_ENABLED` (1, kind `bool`), `LOSSLESS_FAKE_CUTOFF_HZ` (19500),
   `LOSSLESS_MIN_DROP_DB` (15), `LIBRARY_SCAN_INTERVAL_HOURS` (0 = manual only),
+  `ACOUSTID_ENABLED` (1, kind `bool`), `ACOUSTID_API_KEY` (empty = off; `secret`),
   `REQUIRED_TERMS` / `IGNORED_TERMS` (empty; kind `terms`), `EMBED_COVER_ART` (1),
   `FILE_NAME_TEMPLATE` (`{original_filename}`; kind `template`, unknown token →
   error, example rendered on /settings), `LINK_MODE` (hardlink; kind
   `choice:hardlink|copy|off`), `WRITE_M3U` (1), `WRITE_PLAYLIST_COVER` (1),
-  `RECYCLE_BIN_RETENTION_DAYS` (0 = keep forever)
+  `RECYCLE_BIN_RETENTION_DAYS` (0 = keep forever), `BEATPORT_ENABLED` (1, kind
+  `bool`; conftest forces it off — tests/test_beatport.py turns it on with
+  `requests.get` mocked on the module)
 - Notifications: `NTFY_URL`, `NTFY_TOPIC` (kinds `url`/`text`; env still
   works as the default), `NTFY_EVENTS` (playlist_synced, cycle_summary,
   health_issue, health_restored), `WEBHOOK_URL`, `WEBHOOK_HEADER_NAME` (kind
@@ -582,8 +588,8 @@ threaded through the download call chain. The real per-track cap is
 - **Matchers are not unified by design.** Token rules in `matching/candidates.py` (search results, judged by file *name*) vs difflib in `matching/tracks.py` (local files / DB, judged by *tags*) serve different phases. `tracks.py` has two matchers of its own: `score_track_match` (threshold-based, gates a *destructive* accept/delete) and `_looks_like_match` (plausibility; reconcile's check of a row's *stored* path). Reconcile *relocation* and cross-playlist links use `library.health.identity_problem` instead (strict `filename_match` on the basename, artist included; Spotify's length required and the real one within `MAX_DURATION_DIFF_SECONDS`, no long-cut allowance — stricter than a download, because refusing only costs a download) — tags can't clear a library file, because every import writes the Spotify row's tags into it. Reconcile never gives one file to two rows. The differing risk profiles are why they haven't been merged. They *do* share the normalisation helpers in `matching/normalize.py` (`fold`, `ARTIST_SPLIT_RE`, `credited_names`, `version_keywords`). There is no rapidfuzz any more.
 - **Wrong-song guards (do not loosen without a regression case).** ~15% of downloads once pointed at the wrong song; `tests/test_wrong_song_regressions.py` holds the real cases. The rules:
   - slskd peer paths use **backslashes** — always `remote_basename` (or `PeerFile.basename`), never `os.path.basename`. Candidates keep the full peer path in `filename` (slskd needs it to enqueue) and the real basename in `basename` (what `_tried` stores).
-  - Candidate title evidence comes from the **basename only**: every expected title word (minus feat. credits, neutral words, years) must be present and make up ≥ `MIN_TITLE_COVERAGE` of the basename's title-ish words. Artist evidence must be a **whole name** (`artist_in`), and may come from the peer's folders (shares are `Artist\Album\NN - Title`). The title must also be named **outside the artist credit** (`_title_outside_credit`: artist "Don't Look Back" never makes "Don't Look Back (Movement 9)" the track "Back 2 Back"); title words that are artist words (a remixer) are exempt. Known gap: `version_keywords` doesn't compare *remixers* ("Gabe Remix" ≈ "Gabe Gurnsey Remix" ≈ any remix).
-  - Versions are compared **symmetrically** (`version_keywords`: remix, dub, vip, club mix, live, acoustic, instrumental, karaoke, cover, sped up, slowed, nightcore, 8d, bootleg, rework, flip, named "X Mix"/"X Edit"...). Original/Extended Mix, Radio Edit, Album Version and Remastered are neutral so `version_tier` can still prefer the Extended Mix.
+  - Candidate title evidence comes from the **basename only**: every expected title word (minus feat. credits, neutral words, years) must be present and make up ≥ `MIN_TITLE_COVERAGE` of the basename's title-ish words. Artist evidence must be a **whole name** (`artist_in`), and may come from the peer's folders (shares are `Artist\Album\NN - Title`). The title must also be named **outside the artist credit** (`_title_outside_credit`: artist "Don't Look Back" never makes "Don't Look Back (Movement 9)" the track "Back 2 Back"); title words that are artist words (a remixer) are exempt.
+  - Versions are compared **symmetrically** (`version_keywords`: remix, dub, vip, club mix, live, acoustic, instrumental, karaoke, cover, sped up, slowed, nightcore, 8d, bootleg, rework, flip, named "X Mix"/"X Edit"...). Original/Extended Mix, Radio Edit, Album Version and Remastered are neutral so `version_tier` can still prefer the Extended Mix. **Remixers** are compared too (`version_credits`/`remixer_mismatch`, inside `version_mismatch`): the words before the last Remix/Mix/Edit/Rework/VIP/Dub of each bracket or " - " segment, neutral/version words and "'s" trimmed, split on &/and/x/,; as whole names — "Gabe" is not "Gabe Gurnsey", "Super Flu Extended Remix" is "Super Flu". Each expected segment's names must be a file segment (or all of them one segment), so a title never mismatches itself. An unbracketed segment may lead with the expected core title ("Mantra Super Flu RMX"). A side that names nobody gives no verdict.
   - `score_track_match` requires an **artist overlap** and the same version (remixer included); there is no title-only accept.
   - A download is verified against the **requested track only** (`process_downloaded_file(..., track_id=)`); it is never re-homed onto another row. Only track-less calls (reconcile) use the playlist-wide `find_closest_match`.
 - **`startup_check` passes `destructive=False`** so a bad match never deletes an existing library file — regular downloads *do* delete on mismatch. There are tests pinning both halves; keep them.
@@ -619,7 +625,44 @@ threaded through the download call chain. The real per-track cap is
   mtime, RULES_VERSION and `audio_check.rules_key()` (the LOSSLESS_* thresholds +
   a logic version) is skipped, so changing a threshold and pressing Scan
   re-decodes and re-classifies. An `ignored` mark survives only while the
-  file is the same. AcoustID fingerprinting is not implemented (follow-up).
+  file is the same. Tags can't clear a file (imports write the Spotify tags),
+  so when the length is off (`_duration_off`, longer-cut allowance) the
+  basename is checked with `filename_match` too: a failure flags
+  `version_mismatch` or `title_artist_mismatch` ("filename: ..."); a name that only omits the artist,
+  or has no words ("a.flac"), does not. Either signal alone never flags
+  (RULES_VERSION 3). `filename_match` checks the version before the artist
+  for this.
+- **Fingerprint (AcoustID).** `importer/fingerprint.py`, on when
+  `ACOUSTID_ENABLED` and `ACOUSTID_API_KEY` are set (`fingerprint.enabled()`).
+  `fpcalc -json` (60 s timeout) -> POST api.acoustid.org/v2/lookup (key in the
+  body only, 15 s timeout, one process-wide lock at 3 req/s, generic
+  User-Agent). `judge`: recordings scoring < 0.80 are ignored; any recording
+  with title >= 0.70 (difflib on folded titles, also without feat./brackets/
+  " - suffix") and artist >= 0.60 (best pair of `credited_names`) and the
+  same `version_keywords` -> match. A recording with a version keyword the
+  expected title lacks (a remix of the original) -> mismatch; the reverse
+  ("X - Live", "X - 2019 Mix" vs plain "X", same artist) -> unknown, because
+  MusicBrainz keeps live/mix info in the disambiguation, not the title.
+  Otherwise mismatch when a recording is the same title by an artist < 0.30 (a cover), or a
+  title sharing no `expected_title_tokens` word (difflib alone scores
+  unrelated titles ~0.5); the last two only when every name folds to ASCII
+  (a CJK name vs its romanisation is no evidence). A mismatch whose every
+  recording length contradicts the file by > max(60 s, 35 %) is a
+  fingerprint collision -> unknown. Everything else, and every
+  infrastructure failure (no fpcalc, network, code 4 bad key, code 14 rate
+  limit), is unknown and never rejects; errors log the exception type,
+  never the key. Import: last identity check before tagging, a mismatch
+  rejects with "fingerprint: is '<title>' by '<artist>'" (`_tried` +
+  history, never blocklist); the `imported` event carries `fingerprint`.
+  Reconcile never fingerprints. Scan: problem `fingerprint_mismatch`; the
+  verdict is cached in `file_checks.evidence["fingerprint"]` with the file's
+  path/size/mtime and `rules` (`fingerprint.RULES_VERSION`; bump it when
+  `judge` changes) - the import stores one too - and reused while all match,
+  even across a health RULES_VERSION bump. A malformed AcoustID body is an
+  infrastructure failure ("bad response"); an infrastructure failure is retried after
+  24 h (`FINGERPRINT_RETRY_SECONDS`). With the feature on, a check without a
+  usable cached verdict is not current, so adding a key and pressing Scan
+  fingerprints the library. No schema change.
 - **Quality (Tier 4).** `matching/quality.py` ladder, best first: FLAC 24-bit
   (one rung for every sample rate: peers mislabel rates, an upsampled CD rip
   *claims* 96 kHz, and the real defect is caught by the plausibility demotion
@@ -658,9 +701,37 @@ threaded through the download call chain. The real per-track cap is
   `live` matches `Oliver`), `/regex/` a case-insensitive search; commas inside
   a regex are kept. Paths are matched with `\` normalised to `/` (a regex
   also sees the raw path); an invalid regex in the env logs an error at import.
-- **Image.** The Dockerfile `apk add`s `flac` and strips numpy's bundled test
+- **Image.** The Dockerfile `apk add`s `flac` and `chromaprint` (fpcalc) and strips numpy's bundled test
   suite; numpy (+ its OpenBLAS) is most of the ~76 MB the image grew in Tier 3.
-- **Schema version is 9.** v9 adds the `tasks` table (`CREATE TABLE IF NOT
+- **Beatport** (`metadata/beatport.py`, `db/beatport.py`). No API: the
+  `__NEXT_DATA__` JSON of `www.beatport.com/search/tracks?q=<first artist +
+  title without brackets/feat./" - " suffix>`, the query whose queryKey
+  starts with `search-tracks` (never by index). Generic User-Agent, 2 s
+  throttle (shutdown-interruptible; nothing is fetched once shutting down),
+  10 s timeout (keeps SIGTERM inside the 15 s stop budget), no redirects. A result counts for a Spotify row
+  only on an equal ISRC, or equal `expected_title_tokens` of `"<track_name>
+  (<mix_name>)"`, every Spotify artist equal to a whole credited name (remixers
+  included, "(OZ)" disambiguators dropped; "Above" is not "Above & Beyond") and no `version_mismatch` — never a
+  guess. `lookup` (daemon thread only: `search_and_download` before the
+  waterfall, `process_downloaded_file` on import) caches matches for good and
+  a miss (beatport_id 0 row) for 6 h; 403/503/timeout/unparsable page caches
+  nothing and backs off 30 min in memory; never raises. Uses: (1)
+  `_duration_off(mix_diffs=)` — a file whose version_tier is longer than the
+  Spotify title's (Extended/Original Mix) and runs more than the tolerance
+  over Spotify's length must be within the tolerance of a Beatport length of
+  *that* mix (`mix_lengths`: tier → seconds); unknown mix → the old "any
+  longer" allowance. Only ever tightens. The track page's interactive search
+  reads the cache only, and only while `BEATPORT_ENABLED`; the health scan does not use it. (2) `file_tags`:
+  BPM (integer), initial key ("G Minor" → "Gm"), genre, label, catalog
+  number — from the ISRC-equal match, else the mix the file names, else any
+  match, and only if those agree on BPM and key; genre, label and catalog number
+  only where they all agree (compilation copies differ); absent keys are never
+  written. Tags: Vorbis BPM/INITIALKEY/GENRE/LABEL/CATALOGNUMBER, ID3
+  TBPM/TKEY/TCON/TPUB/TXXX:CATALOGNUMBER, MP4 tmpo/©gen + iTunes freeform
+  initialkey/LABEL/CATALOGNUMBER; the track page's tag preview shows them.
+- **Schema version is 10.** v10 adds the global `beatport_tracks` cache
+  (`CREATE TABLE IF NOT EXISTS`, no resync; `test_v9_db_upgrades_to_v10`).
+  v9 adds the `tasks` table (`CREATE TABLE IF NOT
   EXISTS`, no resync; `test_v8_database_gains_the_table_without_a_resync`).
   v8 adds the Spotify tagging columns to every
   catalogued per-playlist table — `album_artist`, `artist_names` (JSON list),

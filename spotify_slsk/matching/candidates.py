@@ -27,7 +27,9 @@ from .normalize import (
     credited_names,
     expected_title_tokens,
     fold,
+    remixer_mismatch,
     strip_web_noise,
+    version_credits,
     version_keywords,
     version_mismatch,
     version_tier,
@@ -76,12 +78,25 @@ def _infer_bitrate_from_name(name: str):
         return None
 
 
-def _duration_off(diff_seconds, longer_ok=False) -> bool:
+def _duration_off(diff_seconds, longer_ok=False, mix_diffs=None) -> bool:
     """True when a file's length is outside config.MAX_DURATION_DIFF_SECONDS of the
-    expected one. A longer-cut version may run long but never short."""
+    expected one. A longer-cut version may run long but never short - and
+    when Beatport knows that cut's length (`mix_diffs`: the file's length
+    minus each known one), only as long as that, within the tolerance."""
+    tolerance = config.MAX_DURATION_DIFF_SECONDS
+    if longer_ok and diff_seconds > tolerance and mix_diffs:
+        return min(abs(d) for d in mix_diffs) > tolerance
     if longer_ok and diff_seconds > 0:
         return False
-    return abs(diff_seconds) > config.MAX_DURATION_DIFF_SECONDS
+    return abs(diff_seconds) > tolerance
+
+
+def mix_diffs(
+    mix_lengths: dict[int, list[float]] | None, name: str, length: float
+) -> list[float]:
+    """`length` minus each known length (metadata.beatport.mix_lengths) of
+    the cut `name` claims (its version_tier)."""
+    return [length - s for s in (mix_lengths or {}).get(version_tier(name), [])]
 
 
 # A 16-bit/44.1 kHz stereo FLAC compresses to roughly 600-1100 kbps; below
@@ -218,16 +233,22 @@ def filename_match(path: str, expected_title: str, expected_artist: str) -> tupl
         return coverage, "title words only in the artist name"
     if coverage < MIN_TITLE_COVERAGE:
         return coverage, f"title coverage {coverage:.2f} < {MIN_TITLE_COVERAGE}"
+    # A different version (remix/live/... on one side only, or another
+    # remixer) is never usable. Checked before the artist, so the library
+    # scan can tell a wrong version from a name that only omits the artist.
+    if version_mismatch(expected_title, stem, expected_artist):
+        if remixer_mismatch(expected_title, stem):
+            got = " / ".join(", ".join(sorted(c)) for c in version_credits(stem, expected_title))
+            want = ", ".join(sorted(frozenset().union(*version_credits(expected_title, expected_title))))
+            return coverage, f"version mismatch (by {got} vs expected {want})"
+        got = ", ".join(sorted(version_keywords(stem, expected_artist))) or "none"
+        want = ", ".join(sorted(version_keywords(expected_title, expected_artist))) or "none"
+        return coverage, f"version mismatch ({got} vs expected {want})"
     if not any(
         artist_in(n, base_folded) or artist_in(n, folder_folded)
         for n in artist_names
     ):
         return coverage, "artist not in filename or folder"
-    # A different version (remix/live/... on one side only) is never usable.
-    if version_mismatch(expected_title, stem, expected_artist):
-        got = ", ".join(sorted(version_keywords(stem, expected_artist))) or "none"
-        want = ", ".join(sorted(version_keywords(expected_title, expected_artist))) or "none"
-        return coverage, f"version mismatch ({got} vs expected {want})"
     return coverage, None
 
 
@@ -241,6 +262,7 @@ def evaluate_candidates(
     lossless_only: bool = False,
     better_quality_than: str | None = None,
     current_quality: str | None = None,
+    mix_lengths: dict[int, list[float]] | None = None,
 ) -> list[Candidate]:
     """
     Judge every file in slskd search results against the expected track.
@@ -261,7 +283,9 @@ def evaluate_candidates(
     a file of the *same* version tier as `max_version_tier` when its quality
     ranks strictly better in the profile. `current_quality` (upgrade pass)
     makes a better version tier acceptable only at the same or a better
-    profile quality: a version upgrade never lowers quality. Title/artist/version
+    profile quality: a version upgrade never lowers quality. `mix_lengths`
+    (Beatport, per version tier) bounds how much longer than Spotify's an
+    Extended/Original Mix may run (see _duration_off). Title/artist/version
     use the strict rules in `filename_match`.
     """
     evaluated = []
@@ -372,6 +396,7 @@ def evaluate_candidates(
                     # Extended/Original Mixes are the long cuts the version
                     # tiers prefer; Spotify often lists the radio edit.
                     longer_ok=version_tier(base) < version_tier(expected_title),
+                    mix_diffs=mix_diffs(mix_lengths, base, length_sec),
                 )
             ):
                 entry["reason"] = (
