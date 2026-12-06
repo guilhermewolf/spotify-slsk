@@ -167,6 +167,9 @@ MAX_DURATION_DIFF_SECONDS = int(os.getenv("SLSKD_MAX_DURATION_DIFF_SECONDS", "15
 LOSSLESS_CHECK_ENABLED = os.getenv("LOSSLESS_CHECK_ENABLED", "1") == "1"
 LOSSLESS_FAKE_CUTOFF_HZ = int(os.getenv("LOSSLESS_FAKE_CUTOFF_HZ", "19500"))
 LOSSLESS_MIN_DROP_DB = int(os.getenv("LOSSLESS_MIN_DROP_DB", "15"))
+# AcoustID fingerprint check (importer/fingerprint.py); off without a key.
+ACOUSTID_ENABLED = os.getenv("ACOUSTID_ENABLED", "1") == "1"
+ACOUSTID_API_KEY = os.getenv("ACOUSTID_API_KEY", "")
 # Release terms (matching.candidates), applied to the full peer path before
 # any scoring. Empty = no filtering.
 REQUIRED_TERMS: Terms = _env_terms("REQUIRED_TERMS")
@@ -206,6 +209,7 @@ def reload(conn: sqlite3.Connection) -> None:
     global LIBRARY_SCAN_INTERVAL_HOURS, REQUIRED_TERMS, IGNORED_TERMS
     global EMBED_COVER_ART, FILE_NAME_TEMPLATE, LINK_MODE, RECYCLE_BIN_RETENTION_DAYS
     global WRITE_M3U, WRITE_PLAYLIST_COVER, MIN_FREE_SPACE_GB, BACKUP_RETENTION
+    global ACOUSTID_ENABLED, ACOUSTID_API_KEY
     try:
         MIN_MATCH_SCORE = float(get_setting(conn, "MIN_MATCH_SCORE", "0.62"))
     except (TypeError, ValueError) as e:
@@ -244,6 +248,8 @@ def reload(conn: sqlite3.Connection) -> None:
         logging.warning(f"Bad numeric setting during refresh; using previous values: {e}")
     LOSSLESS_CHECK_ENABLED = get_setting(conn, "LOSSLESS_CHECK_ENABLED", "1") == "1"
     EMBED_COVER_ART = get_setting(conn, "EMBED_COVER_ART", "1") == "1"
+    ACOUSTID_ENABLED = get_setting(conn, "ACOUSTID_ENABLED", "1") == "1"
+    ACOUSTID_API_KEY = (get_setting(conn, "ACOUSTID_API_KEY", "") or "").strip()
     WRITE_M3U = get_setting(conn, "WRITE_M3U", "1") == "1"
     WRITE_PLAYLIST_COVER = get_setting(conn, "WRITE_PLAYLIST_COVER", "1") == "1"
     link_mode = get_setting(conn, "LINK_MODE", "hardlink")
@@ -333,6 +339,8 @@ SETTINGS_SPEC = [
     ("LOSSLESS_CHECK_ENABLED", "1", "Spectrum-check downloaded FLAC/WAV files and reject lossy transcodes (1 = on, 0 = off)", "bool"),
     ("LOSSLESS_FAKE_CUTOFF_HZ", "19500", "A steep spectral drop below this frequency (Hz) marks a FLAC as a lossy transcode. 128-192 kbps MP3s cut at 16-19 kHz; MP3-320 at ~20 kHz is only flagged 'suspect'", "int1"),
     ("LOSSLESS_MIN_DROP_DB", "15", "How steep (dB over ~1 kHz) that drop must be. Lower catches more fakes but risks flagging dark-sounding real masters; measured margins are ~3-5 dB", "int1"),
+    ("ACOUSTID_ENABLED", "1", "Fingerprint each download (chromaprint) and ask AcoustID which recording it is; a confident different song is rejected, and the library scan flags 'Wrong song: fingerprint'. No verdict (unknown fingerprint, network error) never rejects. Needs ACOUSTID_API_KEY (1 = on, 0 = off)", "bool"),
+    ("ACOUSTID_API_KEY", "", "AcoustID application API key; a free one comes from https://acoustid.org/new-application. Empty = fingerprint check off (a secret: stored, never shown or logged)", "secret"),
     ("REQUIRED_TERMS", "", "A file's full peer path must contain at least one of these (comma-separated, case-insensitive; /regex/ allowed). Empty = no requirement", "terms"),
     ("IGNORED_TERMS", "", "Reject a file whose full peer path contains any of these, even when the title matches (comma-separated, case-insensitive; /regex/ allowed). Common: karaoke, instrumental, nightcore, sped up, 8d audio, /\\bcover\\b/. Plain terms match inside words ('live' matches 'Oliver'): use a /\\b...\\b/ regex for whole words", "terms"),
     ("EMBED_COVER_ART", "1", "Embed the Spotify album cover (largest size, cached under data/artwork) when tagging imported or re-tagged files (1 = on, 0 = off). A failed fetch never fails the import", "bool"),
