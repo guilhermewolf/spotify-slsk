@@ -14,6 +14,7 @@ from ..matching.candidates import (
     summarize_evaluation,
 )
 from ..matching.normalize import NEUTRAL_TITLE_WORDS, fold
+from ..metadata import beatport
 from ..models import Candidate, IsBlocked
 from . import client as slskd_client
 from . import transfers
@@ -180,6 +181,7 @@ def interactive_search(
     duration_ms: int | None = None,
     is_blocked: IsBlocked | None = None,
     timeout: int = 60,
+    mix_lengths: dict[int, list[float]] | None = None,
 ) -> list[Candidate]:
     """Read-only search for the track page: walk the whole query waterfall,
     evaluate every file, and return them all — accepted first in auto-pick
@@ -199,6 +201,7 @@ def interactive_search(
             artist,
             expected_duration_ms=duration_ms,
             is_blocked=is_blocked,
+            mix_lengths=mix_lengths,
         ):
             key = (c["user"], c["filename"])
             if key not in seen:
@@ -234,6 +237,11 @@ def search_and_download(
     if not queries:
         return None
     is_blocked = load_blocklist(conn) if conn is not None else None
+    # Once per track (cached): how long the Extended/Original Mix really is.
+    lengths = (
+        beatport.mix_lengths(beatport.lookup(conn, playlist_name, track_id))
+        if conn is not None else None
+    )
     results_total = accepted_total = 0
     for query in queries:
         results = _run_one_search(query, timeout)
@@ -248,6 +256,7 @@ def search_and_download(
                 lossless_only=lossless_only,
                 better_quality_than=better_quality_than,
                 current_quality=current_quality,
+                mix_lengths=lengths,
             )
             if results
             else []

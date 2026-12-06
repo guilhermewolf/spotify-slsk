@@ -76,12 +76,25 @@ def _infer_bitrate_from_name(name: str):
         return None
 
 
-def _duration_off(diff_seconds, longer_ok=False) -> bool:
+def _duration_off(diff_seconds, longer_ok=False, mix_diffs=None) -> bool:
     """True when a file's length is outside config.MAX_DURATION_DIFF_SECONDS of the
-    expected one. A longer-cut version may run long but never short."""
+    expected one. A longer-cut version may run long but never short - and
+    when Beatport knows that cut's length (`mix_diffs`: the file's length
+    minus each known one), only as long as that, within the tolerance."""
+    tolerance = config.MAX_DURATION_DIFF_SECONDS
+    if longer_ok and diff_seconds > tolerance and mix_diffs:
+        return min(abs(d) for d in mix_diffs) > tolerance
     if longer_ok and diff_seconds > 0:
         return False
-    return abs(diff_seconds) > config.MAX_DURATION_DIFF_SECONDS
+    return abs(diff_seconds) > tolerance
+
+
+def mix_diffs(
+    mix_lengths: dict[int, list[float]] | None, name: str, length: float
+) -> list[float]:
+    """`length` minus each known length (metadata.beatport.mix_lengths) of
+    the cut `name` claims (its version_tier)."""
+    return [length - s for s in (mix_lengths or {}).get(version_tier(name), [])]
 
 
 # A 16-bit/44.1 kHz stereo FLAC compresses to roughly 600-1100 kbps; below
@@ -241,6 +254,7 @@ def evaluate_candidates(
     lossless_only: bool = False,
     better_quality_than: str | None = None,
     current_quality: str | None = None,
+    mix_lengths: dict[int, list[float]] | None = None,
 ) -> list[Candidate]:
     """
     Judge every file in slskd search results against the expected track.
@@ -261,7 +275,9 @@ def evaluate_candidates(
     a file of the *same* version tier as `max_version_tier` when its quality
     ranks strictly better in the profile. `current_quality` (upgrade pass)
     makes a better version tier acceptable only at the same or a better
-    profile quality: a version upgrade never lowers quality. Title/artist/version
+    profile quality: a version upgrade never lowers quality. `mix_lengths`
+    (Beatport, per version tier) bounds how much longer than Spotify's an
+    Extended/Original Mix may run (see _duration_off). Title/artist/version
     use the strict rules in `filename_match`.
     """
     evaluated = []
@@ -372,6 +388,7 @@ def evaluate_candidates(
                     # Extended/Original Mixes are the long cuts the version
                     # tiers prefer; Spotify often lists the radio edit.
                     longer_ok=version_tier(base) < version_tier(expected_title),
+                    mix_diffs=mix_diffs(mix_lengths, base, length_sec),
                 )
             ):
                 entry["reason"] = (

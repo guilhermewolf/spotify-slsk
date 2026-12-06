@@ -134,9 +134,11 @@ spotify_slsk/
                        (startup_check), health.py (scan, quarantine, recycle bin),
                        naming.py (FILE_NAME_TEMPLATE), rename.py (rename existing files),
                        playlist_files.py (<name>.m3u8 + cover.jpg)
+  metadata/            beatport.py (scraped Beatport search: parse, strict match, cache, DJ tags)
   webui/               app factory + blueprints (templates/, static/)
 tests/                 pytest suite (conftest.py enforces isolation)
   fixtures/slskd/      slskd payloads in the real wire shape
+  fixtures/beatport/   a real (trimmed) Beatport search page with a decoy query
   fixtures/audio/      tiny silent mp3/flac/m4a/aiff + a cover, for real tag round trips
 ```
 
@@ -548,7 +550,9 @@ see `SETTINGS_SPEC` and `validate_setting` in `spotify_slsk/config.py`:
   `FILE_NAME_TEMPLATE` (`{original_filename}`; kind `template`, unknown token →
   error, example rendered on /settings), `LINK_MODE` (hardlink; kind
   `choice:hardlink|copy|off`), `WRITE_M3U` (1), `WRITE_PLAYLIST_COVER` (1),
-  `RECYCLE_BIN_RETENTION_DAYS` (0 = keep forever)
+  `RECYCLE_BIN_RETENTION_DAYS` (0 = keep forever), `BEATPORT_ENABLED` (1, kind
+  `bool`; conftest forces it off — tests/test_beatport.py turns it on with
+  `requests.get` mocked on the module)
 - Notifications: `NTFY_URL`, `NTFY_TOPIC` (kinds `url`/`text`; env still
   works as the default), `NTFY_EVENTS` (playlist_synced, cycle_summary,
   health_issue, health_restored), `WEBHOOK_URL`, `WEBHOOK_HEADER_NAME` (kind
@@ -660,7 +664,33 @@ threaded through the download call chain. The real per-track cap is
   also sees the raw path); an invalid regex in the env logs an error at import.
 - **Image.** The Dockerfile `apk add`s `flac` and strips numpy's bundled test
   suite; numpy (+ its OpenBLAS) is most of the ~76 MB the image grew in Tier 3.
-- **Schema version is 9.** v9 adds the `tasks` table (`CREATE TABLE IF NOT
+- **Beatport** (`metadata/beatport.py`, `db/beatport.py`). No API: the
+  `__NEXT_DATA__` JSON of `www.beatport.com/search/tracks?q=<first artist +
+  title without brackets/feat./" - " suffix>`, the query whose queryKey
+  starts with `search-tracks` (never by index). Generic User-Agent, 2 s
+  throttle, 20 s timeout, no redirects. A result counts for a Spotify row
+  only on an equal ISRC, or equal `expected_title_tokens` of `"<track_name>
+  (<mix_name>)"`, every Spotify artist among the credited names (remixers
+  included, "(OZ)" disambiguators dropped) and no `version_mismatch` — never a
+  guess. `lookup` (daemon thread only: `search_and_download` before the
+  waterfall, `process_downloaded_file` on import) caches matches for good and
+  a miss (beatport_id 0 row) for 6 h; 403/503/timeout/unparsable page caches
+  nothing and backs off 30 min in memory; never raises. Uses: (1)
+  `_duration_off(mix_diffs=)` — a file whose version_tier is longer than the
+  Spotify title's (Extended/Original Mix) and runs more than the tolerance
+  over Spotify's length must be within the tolerance of a Beatport length of
+  *that* mix (`mix_lengths`: tier → seconds); unknown mix → the old "any
+  longer" allowance. Only ever tightens. The track page's interactive search
+  reads the cache only; the health scan does not use it. (2) `file_tags`:
+  BPM (integer), initial key ("G Minor" → "Gm"), genre, label, catalog
+  number — from the ISRC-equal match, else the mix the file names, else any
+  match, and only if those agree on BPM and key; absent keys are never
+  written. Tags: Vorbis BPM/INITIALKEY/GENRE/LABEL/CATALOGNUMBER, ID3
+  TBPM/TKEY/TCON/TPUB/TXXX:CATALOGNUMBER, MP4 tmpo/©gen + iTunes freeform
+  initialkey/LABEL/CATALOGNUMBER; the track page's tag preview shows them.
+- **Schema version is 10.** v10 adds the global `beatport_tracks` cache
+  (`CREATE TABLE IF NOT EXISTS`, no resync; `test_v9_db_upgrades_to_v10`).
+  v9 adds the `tasks` table (`CREATE TABLE IF NOT
   EXISTS`, no resync; `test_v8_database_gains_the_table_without_a_resync`).
   v8 adds the Spotify tagging columns to every
   catalogued per-playlist table — `album_artist`, `artist_names` (JSON list),

@@ -713,7 +713,7 @@ class TestInteractiveSearchUI:
         self._seed(app_tmp)
         captured = {}
 
-        def fake(artist, title, album=None, duration_ms=None, is_blocked=None):
+        def fake(artist, title, album=None, duration_ms=None, is_blocked=None, mix_lengths=None):
             captured.update(artist=artist, title=title, duration_ms=duration_ms)
             return [dict(self.CAND_OK), dict(self.CAND_BAD)]
 
