@@ -90,6 +90,9 @@ class TestRemotePathSplitting:
 # (expected title, expected artist, wrong file that production accepted)
 WRONG_CANDIDATES = [
     ("All Night", "InsertFX", "HOYO-MiX - We Shall Sing All Night.flac"),
+    # The title only inside the artist credit (prod 2026-12).
+    ("Back 2 Back", "Don't Look Back, Ocevnside Clvb", "03 - Don’t Look Back.flac"),
+    ("Back 2 Back", "Don't Look Back, Ocevnside Clvb", "09. Don't Look Back (Movement 9).flac"),
     ("The City", "Jake Dile", "Tina Turner - Nutbush City Limits.flac"),
     ("Really Really", "Super Flu", "Andy Partridge - That's Really Super Supergirl.flac"),
     ("Dream", "Kris m", "Kris Kross - A Real Bad Dream.flac"),
@@ -118,6 +121,9 @@ class TestCandidateRejectsWrongSongs:
 # (expected title, expected artist, correct file that must still match)
 RIGHT_CANDIDATES = [
     ("Get Lucky (feat. Pharrell Williams)", "Daft Punk", "Daft Punk - Get Lucky.flac"),
+    # A remixer's name in the title may sit inside the remix credit.
+    ("Club - Gabe Remix", "Fabø, Gabe", "Fabø - Club (Gabe Remix).flac"),
+    ("Love", "Love Regenerator", "Love Regenerator - Love.flac"),
     ("Get Lucky", "Daft Punk, Pharrell Williams",
      "Daft Punk feat. Pharrell Williams - Get Lucky.flac"),
     ("Get Lucky", "Daft Punk",

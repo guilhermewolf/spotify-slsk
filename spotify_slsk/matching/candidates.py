@@ -166,6 +166,21 @@ def _title_coverage(expected_tokens, stem, artist_names, folder_tokens) -> float
     return len(expected_tokens) / (len(expected_tokens) + len(extras))
 
 
+def _title_outside_credit(expected_tokens, stem, artist_names) -> bool:
+    """The title must be named outside the artist credit: "Don't Look Back
+    (Movement 9)" is not "Back 2 Back" by Don't Look Back. Title words that
+    are also artist words (a remixer: "Club - Gabe Remix" by Fabø, Gabe) may
+    sit inside a credit; only a title made of nothing but artist words must
+    appear on its own. That also rejects a self-titled track - rare, and a
+    missed file only means a longer wait."""
+    artist_words = {w for n in artist_names for w in n.split()}
+    required = expected_tokens - artist_words or expected_tokens
+    text = f" {fold(stem)} "
+    for name in sorted(artist_names, key=len, reverse=True):
+        text = text.replace(f" {name} ", " ")
+    return required <= set(text.split())
+
+
 def filename_match(path: str, expected_title: str, expected_artist: str) -> tuple[float, str | None]:
     """Judge a peer path's name against the expected track with the strict
     wrong-song rules. Returns (title_coverage, reason); reason is None when
@@ -199,6 +214,8 @@ def filename_match(path: str, expected_title: str, expected_artist: str) -> tupl
     base_folded = fold(stem)
     if coverage == 0.0:
         return coverage, "title words missing from filename"
+    if not _title_outside_credit(title_tokens, stem, artist_names):
+        return coverage, "title words only in the artist name"
     if coverage < MIN_TITLE_COVERAGE:
         return coverage, f"title coverage {coverage:.2f} < {MIN_TITLE_COVERAGE}"
     if not any(
