@@ -105,6 +105,17 @@ def _flac_check() -> Check | None:
     return _check("flac_binary", OK, "flac is installed")
 
 
+def _fpcalc_check() -> Check | None:
+    if not (config.ACOUSTID_ENABLED and config.ACOUSTID_API_KEY):
+        return None
+    if shutil.which("fpcalc") is None:
+        return _check(
+            "fpcalc_binary", WARN,
+            "fpcalc (chromaprint) is not installed: the fingerprint check gives no verdict",
+        )
+    return _check("fpcalc_binary", OK, "fpcalc is installed")
+
+
 def _integrity_check(conn: sqlite3.Connection) -> Check | None:
     row = list_task_rows(conn).get("db_integrity") or {}
     if not row.get("last_run"):
@@ -153,6 +164,7 @@ def local_checks(conn: sqlite3.Connection, now: float | None = None) -> list[Che
         _heartbeat_check(),
         _cycle_check(conn, now),
         _flac_check(),
+        _fpcalc_check(),
         _integrity_check(conn),
         _ui_exposure_check(conn),
     ]

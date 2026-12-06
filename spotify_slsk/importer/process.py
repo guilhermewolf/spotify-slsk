@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import sqlite3
+import time
 
 from .. import config, runtime_state
 from ..db import (
@@ -30,7 +31,7 @@ from ..matching.quality import quality_of_file
 from ..matching.tracks import find_closest_match, score_track_match
 from ..models import Candidate, Track
 from ..utils import fmt_duration, free_path
-from . import artwork
+from . import artwork, fingerprint
 from .audio_check import (
     BLOCKLIST_VERDICTS,
     CHECKABLE_EXTS,
@@ -252,12 +253,33 @@ def process_downloaded_file(
         )
         return False, None
 
-    # Tag from Spotify (the verified row), not from the peer's tags. On an
-    # ISRC conflict the file's own ISRC is kept ("" = leave it alone).
     assert track_id is not None  # set by the match above
     row = get_track(conn, playlist_name, track_id) or {
         "id": track_id, "name": title, "artists": artist, "album": album or db_album,
     }
+
+    # Audio fingerprint (AcoustID), the last identity check before tagging.
+    # Only a confident mismatch rejects - for this track only: the file may
+    # be exactly right for another track, so no blocklist.
+    fp: dict | None = None
+    if not reconcile and fingerprint.enabled():
+        runtime_state.touch_heartbeat()
+        try:
+            _, fp = fingerprint.verify(file_path, row["name"], row["artists"])
+        finally:
+            runtime_state.touch_heartbeat()
+        logging.info(f"Fingerprint {file_path}: {fp['verdict']} ({fp['reason']})")
+        if fp["verdict"] == fingerprint.MISMATCH:
+            reason = fingerprint.describe(fp)
+            logging.warning(f"❌ Rejecting {file_path}: {reason}")
+            _reject_and_log(
+                file_path, playlist_name, conn, track_id=track_id,
+                reason=_with_isrc(reason), source=source,
+            )
+            return False, None
+
+    # Tag from Spotify (the verified row), not from the peer's tags. On an
+    # ISRC conflict the file's own ISRC is kept ("" = leave it alone).
     tag_audio_file(
         file_path,
         spotify_tags(row, isrc="" if isrc_conflict else (expected_isrc or file_isrc)),
@@ -293,10 +315,11 @@ def process_downloaded_file(
                 isrc=file_isrc if isrc_match else None,
                 isrc_mismatch=isrc_conflict,
                 audio=audio.describe() if audio else None,
+                fingerprint=fp["verdict"] if fp else None,
                 username=(source or {}).get("user"),
                 filename=(source or {}).get("filename"),
             )
-            _record_import_check(conn, playlist_name, track_id, final_path, audio)
+            _record_import_check(conn, playlist_name, track_id, final_path, audio, fp)
         return True, final_path
 
     logging.error(f"❌ Failed to move {file_path} to playlist folder.")
@@ -320,7 +343,7 @@ def _lossless_check(file_path: str) -> AudioCheck | None:
     return audio
 
 
-def _record_import_check(conn, table_name, track_id, path, audio):
+def _record_import_check(conn, table_name, track_id, path, audio, fp=None):
     """Persist the import's verdict for the track page and the health scan.
 
     rules_version 0: the scan still re-verifies identity with its own rules,
@@ -336,6 +359,10 @@ def _record_import_check(conn, table_name, track_id, path, audio):
     except OSError:
         pass
     suspect = audio is not None and audio.verdict == SUSPECT
+    evidence: dict = {"lossless_rules": rules_key()}
+    if fp is not None:
+        # Cached for the scan, keyed to the file as imported (post-tagging).
+        evidence["fingerprint"] = {**fp, "path": path, "size": size, "mtime": mtime, "at": time.time()}
     save_file_check(
         conn, table_name, track_id, path=path, size=size, mtime=mtime,
         rules_version=0,
@@ -343,7 +370,7 @@ def _record_import_check(conn, table_name, track_id, path, audio):
         audio_cutoff_hz=audio.cutoff_hz if audio else None,
         audio_drop_db=audio.drop_db if audio else None,
         problems=["suspect_lossless"] if suspect else [],
-        evidence={"lossless_rules": rules_key()},
+        evidence=evidence,
     )
     if suspect:
         mark_upgrade_due(conn, table_name, track_id)

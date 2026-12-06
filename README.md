@@ -108,7 +108,11 @@ overrides the environment variable and changes apply on the next cycle:
 `SLSKD_MAX_DURATION_DIFF_SECONDS`, `SLSKD_WAIT_TIMEOUT`,
 `HISTORY_RETENTION_DAYS`, `UPGRADE_CHECK_INTERVAL_HOURS`,
 `LOSSLESS_CHECK_ENABLED`, `LOSSLESS_FAKE_CUTOFF_HZ`, `LOSSLESS_MIN_DROP_DB`,
-`LIBRARY_SCAN_INTERVAL_HOURS`, `REQUIRED_TERMS`, `IGNORED_TERMS`,
+`LIBRARY_SCAN_INTERVAL_HOURS`, `ACOUSTID_ENABLED` / `ACOUSTID_API_KEY` (audio
+fingerprint check: a free application key from
+<https://acoustid.org/new-application>; a confident different song is
+rejected on import and flagged "Wrong song: fingerprint" by the library
+scan, no verdict never rejects), `REQUIRED_TERMS`, `IGNORED_TERMS`,
 `EMBED_COVER_ART`, `FILE_NAME_TEMPLATE`, `LINK_MODE`, `WRITE_M3U`,
 `WRITE_PLAYLIST_COVER`, `RECYCLE_BIN_RETENTION_DAYS` (see [Library](#library)),
 the notification settings, `UI_AUTH_USERNAME` / `UI_AUTH_PASSWORD`,
@@ -332,6 +336,7 @@ Docker's `HEALTHCHECK` and any monitor keyed on it behave as before.
 | `heartbeat` | the daemon loop has not touched its heartbeat in `HEARTBEAT_STALE_SECONDS` |
 | `last_cycle` | no cycle completed for 48 h |
 | `flac_binary` | `flac` missing while the lossless check is on |
+| `fpcalc_binary` | `fpcalc` (chromaprint) missing while the AcoustID check is on |
 | `db_integrity` | the daily `PRAGMA quick_check` found a problem |
 | `ui_auth` | the UI listens beyond loopback with no login (inside Docker it always listens on `0.0.0.0`: fine if the port is published on `127.0.0.1` only) |
 

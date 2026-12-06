@@ -11,7 +11,9 @@ WORKDIR /app
 
 # flac decodes the sampled window for the fake-lossless check
 # (importer/audio_check.py); without it every FLAC is judged "unknown".
-RUN apk add --no-cache flac
+# chromaprint (community repo) provides /usr/bin/fpcalc for the AcoustID
+# fingerprint check (importer/fingerprint.py); without it: no verdict.
+RUN apk add --no-cache flac chromaprint
 
 # Dependencies first: this layer is cached unless requirements.txt changes,
 # so an application-code edit rebuilds in seconds.

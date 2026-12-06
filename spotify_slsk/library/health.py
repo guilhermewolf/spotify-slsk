@@ -39,6 +39,7 @@ from ..db import (
     set_track_quality,
     tracks_missing_quality,
 )
+from ..importer import fingerprint
 from ..importer.audio_check import (
     CHECKABLE_EXTS,
     REJECT_VERDICTS,
@@ -71,6 +72,7 @@ PROBLEMS = (
     "missing_file",
     "version_mismatch",
     "title_artist_mismatch",
+    "fingerprint_mismatch",
     "duration_off",
     "fake_lossless",
     "suspect_lossless",
@@ -79,6 +81,7 @@ PROBLEM_LABELS = {
     "missing_file": "Missing file",
     "version_mismatch": "Wrong song: version mismatch",
     "title_artist_mismatch": "Wrong song: title/artist mismatch",
+    "fingerprint_mismatch": "Wrong song: fingerprint",
     "duration_off": "Duration off",
     "fake_lossless": "Fake lossless",
     "suspect_lossless": "Suspect lossless",
@@ -93,6 +96,10 @@ SCAN_COMPLETED_KEY = "_library_scan_completed_at"
 QUARANTINE_DIR = ".quarantine"
 
 MAX_FILES_PER_STEP = 200
+# An AcoustID lookup that failed (network, rate limit, no fpcalc) is
+# retried by the scan after this long; a real verdict is kept while the
+# file is unchanged.
+FINGERPRINT_RETRY_SECONDS = 86400
 MAX_SECONDS_PER_STEP = 120.0
 
 
@@ -135,16 +142,36 @@ def _stat(path: str | None) -> tuple[int | None, float | None]:
     return (st.st_size, st.st_mtime) if st else (None, None)
 
 
+def _cached_fingerprint(
+    check: dict[str, Any] | None, path: str, size: int | None, mtime: float | None,
+) -> dict[str, Any] | None:
+    """The stored fingerprint verdict for this exact file, unless it was an
+    infrastructure failure old enough to retry."""
+    fp = (check or {}).get("evidence", {}).get("fingerprint")
+    if not fp or (fp.get("path"), fp.get("size"), fp.get("mtime")) != (path, size, mtime):
+        return None
+    if fp.get("error") and time.time() - (fp.get("at") or 0) > FINGERPRINT_RETRY_SECONDS:
+        return None
+    return dict(fp)
+
+
 def is_current(check: dict[str, Any] | None, row: dict[str, Any]) -> bool:
     """True when `check` already describes the row's file under the current
-    rules - identity (RULES_VERSION) and lossless thresholds (rules_key), so
-    changing a LOSSLESS_* setting and pressing Scan re-evaluates."""
-    return bool(
+    rules - identity (RULES_VERSION), lossless thresholds (rules_key) and,
+    when enabled, a fingerprint verdict - so changing a LOSSLESS_* setting
+    or adding an AcoustID key and pressing Scan re-evaluates."""
+    if not (
         check
         and check["rules_version"] == RULES_VERSION
         and check["evidence"].get("lossless_rules") == rules_key()
         and check["path"] == row["path"]
-        and (check["size"], check["mtime"]) == _stat(row["path"])
+    ):
+        return False
+    size, mtime = _stat(row["path"])
+    if (check["size"], check["mtime"]) != (size, mtime):
+        return False
+    return not fingerprint.enabled() or size is None or bool(
+        _cached_fingerprint(check, row["path"], size, mtime)
     )
 
 
@@ -199,6 +226,15 @@ def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> 
         if why:
             key = "version_mismatch" if why.startswith("version mismatch") else "title_artist_mismatch"
             reasons[key] = f"no tags; filename: {why}"
+
+    if fingerprint.enabled():
+        fp = _cached_fingerprint(previous, path, size, mtime)
+        if fp is None:
+            _, fp = fingerprint.verify(path, row["name"], row["artists"])
+            fp.update(path=path, size=size, mtime=mtime, at=time.time())
+        evidence["fingerprint"] = fp
+        if fp["verdict"] == fingerprint.MISMATCH:
+            reasons["fingerprint_mismatch"] = fingerprint.describe(fp)
 
     if config.MAX_DURATION_DIFF_SECONDS > 0 and row.get("duration_ms") and length:
         expected = row["duration_ms"] / 1000
