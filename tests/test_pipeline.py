@@ -296,24 +296,99 @@ class TestSpotifySyncDiff:
 
         assert "gone" in {r[0] for r in db.fetch_all_tracks(conn, "pl_x")}
 
+    def test_a_removed_track_loses_its_position_and_is_no_longer_pending(self, conn):
+        db.upsert_playlist_meta(conn, "pid", "pl_x", "X", "old")
+        spotify_sync.fetch_and_compare_tracks(
+            conn, "pid", _FakeSpotify("X", "s1", [_item("stay"), _item("leave")])
+        )
+        spotify_sync.fetch_and_compare_tracks(conn, "pid", _FakeSpotify("X", "s2", [_item("stay")]))
+
+        assert db.get_track(conn, "pl_x", "leave")["position"] is None
+        assert [t.id for t in db.get_pending_tracks(conn, "pl_x")] == ["stay"]
+
+    def test_an_empty_fetch_clears_nothing(self, conn):
+        db.upsert_playlist_meta(conn, "pid", "pl_x", "X", "old")
+        spotify_sync.fetch_and_compare_tracks(conn, "pid", _FakeSpotify("X", "s1", [_item("a")]))
+        spotify_sync.fetch_and_compare_tracks(conn, "pid", _FakeSpotify("X", "s2", []))
+        assert db.get_track(conn, "pl_x", "a")["position"] == 1
+
 
 class TestStartupReconciliation:
     def test_matches_a_file_on_disk_and_marks_it_downloaded(
         self, conn, monkeypatch, sandbox_dirs
     ):
         _, playlists = sandbox_dirs
-        _seed(conn, "t1", name="Heart To Find", artists="Mat Joe")
+        db.insert_track(conn, "pl_x", ("t1", "Heart To Find", "Mat Joe", "Alb", 200_000))
         target = playlists / "pl_x" / "Mat Joe - Heart To Find.flac"
         target.parent.mkdir(parents=True)
         target.write_bytes(b"audio")
         # Filenames carry the metadata; no real tags in a stub file.
         monkeypatch.setattr(reconcile, "_read_audio_tags_safe", lambda p: ("", ""))
+        monkeypatch.setattr(reconcile, "audio_length_seconds", lambda p: 210.0)
 
         reconcile.startup_check(conn, "pl_x")
 
         row = db.get_track(conn, "pl_x", "t1")
         assert row["downloaded"] is True
         assert row["path"] == str(target)
+
+    @pytest.mark.parametrize("name,artists,filename", [
+        # Real prod cases (2026-12): the old fuzzy matcher accepted all of these.
+        ("I Need", "Kieron DaCapo", "01-01. I Need You.flac"),
+        ("Lying to Yourself", "DJDaveyB", "01-01. Lying Next To You.flac"),
+        ("On The Floor", "Cave Studio", "Dansyn & Voltech - Step To The Floor (Extended Mix).flac"),
+        ("To The Beat", "Öwnboss, Stadiumx", "01-01. The Beat.flac"),
+        ("Back 2 Back", "Don't Look Back, Ocevnside Clvb",
+         "AstroHertz - Don't Look Back (Original Mix) www.electronicfresh.com.flac"),
+        ("DON'T", "ToMix", "10 - Don't Say Nothin' Bad (About My Baby).flac"),
+        ("Amsterdam", "Music P", "23 - Luminary - Amsterdam (Original Mix).flac"),
+    ])
+    def test_another_songs_file_is_never_reconciled(
+        self, conn, monkeypatch, sandbox_dirs, name, artists, filename
+    ):
+        _, playlists = sandbox_dirs
+        db.insert_track(conn, "pl_x", ("t1", name, artists, "Alb", 200_000))
+        f = playlists / "pl_x" / filename
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"audio")
+        monkeypatch.setattr(reconcile, "_read_audio_tags_safe", lambda p: ("", ""))
+        # A plausible long cut (the old allowance) or a near-match length.
+        monkeypatch.setattr(reconcile, "audio_length_seconds", lambda p: 290.0)
+
+        reconcile.startup_check(conn, "pl_x")
+
+        assert db.get_track(conn, "pl_x", "t1")["downloaded"] is False
+
+    def test_a_name_without_the_artist_is_not_enough(self, conn, monkeypatch, sandbox_dirs):
+        # "01 Test Drive.flac" may well be Cat Dealers' track, but "10 - Don't
+        # Say Nothin' Bad" matched "DON'T" by ToMix within 3 s too: on disk,
+        # without the artist, a name and a length prove nothing.
+        _, playlists = sandbox_dirs
+        db.insert_track(conn, "pl_x", ("t1", "Test Drive", "Cat Dealers", "Alb", 200_000))
+        f = playlists / "pl_x" / "01 Test Drive.flac"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"audio")
+        monkeypatch.setattr(reconcile, "_read_audio_tags_safe", lambda p: ("", ""))
+        monkeypatch.setattr(reconcile, "audio_length_seconds", lambda p: 200.0)
+
+        reconcile.startup_check(conn, "pl_x")
+
+        assert db.get_track(conn, "pl_x", "t1")["downloaded"] is False
+
+    def test_one_file_is_never_given_to_two_rows(self, conn, monkeypatch, sandbox_dirs):
+        _, playlists = sandbox_dirs
+        for tid in ("t1", "t2"):  # same title and artist: a duplicate in the playlist
+            db.insert_track(conn, "pl_x", (tid, "Heart To Find", "Mat Joe", "Alb", 200_000))
+        f = playlists / "pl_x" / "Mat Joe - Heart To Find.flac"
+        f.parent.mkdir(parents=True)
+        f.write_bytes(b"audio")
+        monkeypatch.setattr(reconcile, "_read_audio_tags_safe", lambda p: ("", ""))
+        monkeypatch.setattr(reconcile, "audio_length_seconds", lambda p: 200.0)
+
+        reconcile.startup_check(conn, "pl_x")
+
+        got = [db.get_track(conn, "pl_x", t)["downloaded"] for t in ("t1", "t2")]
+        assert sorted(got) == [False, True]
 
     def test_no_folder_is_a_no_op(self, conn, sandbox_dirs):
         _seed(conn)

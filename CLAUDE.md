@@ -419,7 +419,9 @@ unnormalised.
 
 1. New Spotify track → row inserted with `downloaded=0`.
 2. `startup_check` (one-shot) matches against files already on disk.
-3. `get_pending_tracks` returns rows where `downloaded=0` AND suspension elapsed.
+3. `get_pending_tracks` returns rows where `downloaded=0` AND suspension elapsed
+   AND the track is still in the Spotify playlist (`position` not NULL; the
+   sync NULLs it for rows that left, never on an empty fetch).
 4. On failure, `update_download_status(success=False)` increments `attempts`; at `MAX_ATTEMPTS_BEFORE_SUSPEND` (2) the row is suspended for 2 days.
 5. On verified success, `clear_tried_entries` deletes that track's rows from
    `pl_<…>_tried`, so a filename rejected once isn't blacklisted forever.
@@ -492,7 +494,10 @@ unnormalised.
     of `handle_track_download`): a pending track whose Spotify id — else ISRC —
     is downloaded in another catalogued playlist is hardlinked
     (`LINK_MODE=hardlink`; copy on EXDEV/unsupported), copied (`copy`) or
-    downloaded as before (`off`). The row gets its own path, the source's
+    downloaded as before (`off`). The source file must pass
+    `health.identity_problem` first (name + Spotify length; a downloaded source
+    row proves nothing — legacy imports and the old reconcile put wrong songs
+    on rows and linking spread them). The row gets its own path, the source's
     quality, history `linked`. A hardlink is an independent name: quarantine,
     replace, rename and the scan all act on the row's own path, so one
     playlist's copy never affects another's (`tests/test_link.py`).
@@ -574,10 +579,10 @@ threaded through the download call chain. The real per-track cap is
 ### Gotchas
 
 - **Table names come from Spotify playlist titles.** `sanitize_table_name` is lossy-but-stable; changing its output orphans existing rows. **Colliding sanitized names share a table** (`"Chill"` and `"chill"` both → `pl_chill`), which also means deleting one playlist drops the other's rows. Known, unfixed — a fix needs a migration.
-- **Matchers are not unified by design.** Token rules in `matching/candidates.py` (search results, judged by file *name*) vs difflib in `matching/tracks.py` (local files / DB, judged by *tags*) serve different phases. `tracks.py` has two matchers of its own: `score_track_match` (threshold-based, gates a *destructive* accept/delete) and `_looks_like_match` (plausibility, non-destructive reconcile). The differing risk profiles are why they haven't been merged. They *do* share the normalisation helpers in `matching/normalize.py` (`fold`, `ARTIST_SPLIT_RE`, `credited_names`, `version_keywords`). There is no rapidfuzz any more.
+- **Matchers are not unified by design.** Token rules in `matching/candidates.py` (search results, judged by file *name*) vs difflib in `matching/tracks.py` (local files / DB, judged by *tags*) serve different phases. `tracks.py` has two matchers of its own: `score_track_match` (threshold-based, gates a *destructive* accept/delete) and `_looks_like_match` (plausibility; reconcile's check of a row's *stored* path). Reconcile *relocation* and cross-playlist links use `library.health.identity_problem` instead (strict `filename_match` on the basename, artist included; Spotify's length required and the real one within `MAX_DURATION_DIFF_SECONDS`, no long-cut allowance — stricter than a download, because refusing only costs a download) — tags can't clear a library file, because every import writes the Spotify row's tags into it. Reconcile never gives one file to two rows. The differing risk profiles are why they haven't been merged. They *do* share the normalisation helpers in `matching/normalize.py` (`fold`, `ARTIST_SPLIT_RE`, `credited_names`, `version_keywords`). There is no rapidfuzz any more.
 - **Wrong-song guards (do not loosen without a regression case).** ~15% of downloads once pointed at the wrong song; `tests/test_wrong_song_regressions.py` holds the real cases. The rules:
   - slskd peer paths use **backslashes** — always `remote_basename` (or `PeerFile.basename`), never `os.path.basename`. Candidates keep the full peer path in `filename` (slskd needs it to enqueue) and the real basename in `basename` (what `_tried` stores).
-  - Candidate title evidence comes from the **basename only**: every expected title word (minus feat. credits, neutral words, years) must be present and make up ≥ `MIN_TITLE_COVERAGE` of the basename's title-ish words. Artist evidence must be a **whole name** (`artist_in`), and may come from the peer's folders (shares are `Artist\Album\NN - Title`).
+  - Candidate title evidence comes from the **basename only**: every expected title word (minus feat. credits, neutral words, years) must be present and make up ≥ `MIN_TITLE_COVERAGE` of the basename's title-ish words. Artist evidence must be a **whole name** (`artist_in`), and may come from the peer's folders (shares are `Artist\Album\NN - Title`). The title must also be named **outside the artist credit** (`_title_outside_credit`: artist "Don't Look Back" never makes "Don't Look Back (Movement 9)" the track "Back 2 Back"); title words that are artist words (a remixer) are exempt. Known gap: `version_keywords` doesn't compare *remixers* ("Gabe Remix" ≈ "Gabe Gurnsey Remix" ≈ any remix).
   - Versions are compared **symmetrically** (`version_keywords`: remix, dub, vip, club mix, live, acoustic, instrumental, karaoke, cover, sped up, slowed, nightcore, 8d, bootleg, rework, flip, named "X Mix"/"X Edit"...). Original/Extended Mix, Radio Edit, Album Version and Remastered are neutral so `version_tier` can still prefer the Extended Mix.
   - `score_track_match` requires an **artist overlap** and the same version (remixer included); there is no title-only accept.
   - A download is verified against the **requested track only** (`process_downloaded_file(..., track_id=)`); it is never re-homed onto another row. Only track-less calls (reconcile) use the playlist-wide `find_closest_match`.
@@ -587,7 +592,7 @@ threaded through the download call chain. The real per-track cap is
 - **slskd fields are camelCase** (`bitRate`, `bitDepth`, `sampleRate`, `isVariableBitRate`, `uploadSpeed`). A lowercase `bitrate` read silently returned None for years. Read slskd JSON only through `slskd/models.py`; `tests/fixtures/slskd/` holds payloads in the real shape.
 - **slskd HTTP timeout.** `new_client` passes `timeout=SLSKD_HTTP_TIMEOUT` (default 30s) to `SlskdClient`; slskd-api's default is none, and a slskd that accepts but never answers would otherwise block the daemon thread until the healthcheck restarts the container. Every slskd call is a short request, so 30s is generous.
 - **SQLite WAL mode** means the DB file is always accompanied by `-wal` and `-shm` files. A hand-made copy must capture all three or run `PRAGMA wal_checkpoint(TRUNCATE)` first; the `db_backup` task uses the online backup API and writes a self-contained (rollback-journal) file, so it needs neither.
-- **Tracks removed from a Spotify playlist upstream are kept locally** — the library is append-only. `tests/test_pipeline.py` pins this so a change is deliberate.
+- **Tracks removed from a Spotify playlist upstream are kept locally** — the library is append-only. `tests/test_pipeline.py` pins this so a change is deliberate. A *pending* removed track is no longer searched for (user decision 2026-12: rotating "new releases" playlists shed hundreds a week, and hunting them forever was where most wrong songs came from).
 - **Validation (Tier 3).** `importer/audio_check.py` decodes 3 x 10 s windows
   (middle 80%) with the `flac` CLI (WAV via stdlib), Welch-averages Hann frames
   (4096, silent frames dropped), smooths to ~170 Hz and finds the steepest drop

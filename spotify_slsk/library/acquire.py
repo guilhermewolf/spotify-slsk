@@ -27,7 +27,7 @@ from ..models import Track
 from ..slskd import transfers
 from ..slskd.search import search_and_download
 from ..utils import free_path
-from .health import _inside, retire_replaced_file
+from .health import _inside, identity_problem, retire_replaced_file
 from .naming import file_name
 
 
@@ -48,6 +48,13 @@ def link_existing_copy(track: Track, playlist_name: str, conn: sqlite3.Connectio
     for source_table, source in find_downloaded_copies(conn, track.id, track.isrc, playlist_name):
         src = source["path"]
         if not os.path.isfile(src) or not _inside(src, root):
+            continue
+        # The source row being "downloaded" proves nothing about its file:
+        # older imports and reconciliation put wrong songs on rows, and a
+        # link copied each one into every playlist with that track.
+        problem = identity_problem(src, track.name, track.artist, track.duration_ms)
+        if problem:
+            logging.info(f"[link] Not linking {src} for '{track.name}': {problem}")
             continue
         row = get_track(conn, playlist_name, track.id) or {}
         dest_dir = os.path.join(root, playlist_name)

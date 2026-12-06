@@ -11,6 +11,7 @@ import spotipy
 
 from ..db import (
     backfill_spotify_fields,
+    clear_removed_positions,
     create_table,
     fetch_all_tracks,
     get_playlist_meta,
@@ -117,6 +118,12 @@ def fetch_and_compare_tracks(
     # keep every row's playlist position current.
     if known:
         backfill_spotify_fields(conn, table_name, known)
+    # Tracks that left the playlist stop being searched for. Never on an
+    # empty fetch: that is far likelier a Spotify hiccup than an emptied list.
+    if items:
+        clear_removed_positions(
+            conn, table_name, [i["track"]["id"] for i in items if (i.get("track") or {}).get("id")]
+        )
 
     # Only stamp the new snapshot after we've successfully inserted the diff,
     # so a crash mid-sync retries next cycle.
