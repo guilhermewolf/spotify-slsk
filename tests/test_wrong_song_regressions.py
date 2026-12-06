@@ -128,6 +128,9 @@ RIGHT_CANDIDATES = [
     ("Get Lucky (feat. Pharrell Williams)", "Daft Punk", "Daft Punk - Get Lucky.flac"),
     # A remixer's name in the title may sit inside the remix credit.
     ("Club - Gabe Remix", "Fabø, Gabe", "Fabø - Club (Gabe Remix).flac"),
+    # Two credited segments: no single file segment holds both names.
+    ("Title - Gabe Remix - Dave Edit", "Art", "Art - Title - Gabe Remix - Dave Edit.flac"),
+    ("Blue Monday - Gabe Remix - Kris M Mix", "Art", "Art - Blue Monday (Gabe Remix) (Kris M Mix).flac"),
     ("Love", "Love Regenerator", "Love Regenerator - Love.flac"),
     ("Get Lucky", "Daft Punk, Pharrell Williams",
      "Daft Punk feat. Pharrell Williams - Get Lucky.flac"),
@@ -266,6 +269,8 @@ RIGHT_TAGS = [
      "Cold Outside - Kris m Remix", "Toxic Wraith"),
     ("Mantra (Super Flu Remix)", "Azzecca", "Mantra - Super Flu Remix", "Azzecca"),
     ("Club - Gabe Remix", "Fabø, Gabe", "Club - Gabe Remix", "Fabø, Gabe"),
+    ("Title - Gabe Remix - Dave Edit", "Art", "Title - Gabe Remix - Dave Edit", "Art"),
+    ("Blue Monday (Gabe Remix) (Kris M Mix)", "Art", "Blue Monday - Gabe Remix - Kris M Mix", "Art"),
 ]
 
 
@@ -403,3 +408,16 @@ class TestContentWordGate:
     def test_candidate_side_rejects_swapped_word(self):
         assert filename_match("Artist - Get Up.flac", "Get Down", "Artist")[1] is not None
         assert filename_match("Get Up - Artist.flac", "Get Down", "Artist")[1] is not None
+
+
+@pytest.mark.parametrize("title", [t for t, _, _ in RIGHT_CANDIDATES] + [t for t, _, _, _ in RIGHT_TAGS]
+                         + ["Title - Gabe Remix - Dave Edit", "Song (Mono Mix) (Vocal Mix)"])
+def test_a_title_never_mismatches_itself(title):
+    from spotify_slsk.matching.normalize import version_mismatch
+    assert not version_mismatch(title, title)
+
+
+def test_a_missing_credit_segment_still_mismatches():
+    from spotify_slsk.matching.normalize import remixer_mismatch
+    assert remixer_mismatch("Title - Gabe Remix - Dave Edit", "Title (Gabe Remix)")
+    assert remixer_mismatch("Title - Gabe Remix - Dave Edit", "Title (Gabe Remix) (Bob Edit)")

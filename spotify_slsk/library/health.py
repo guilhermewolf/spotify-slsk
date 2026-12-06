@@ -216,7 +216,8 @@ def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> 
                     and re.search(r"[^\W\d_]{2,}", os.path.splitext(base)[0]):
                 _, why = filename_match(base, row["name"], row["artists"])
                 if why and why != "artist not in filename or folder":
-                    reasons["title_artist_mismatch"] = f"filename: {why}"
+                    key = "version_mismatch" if why.startswith("version mismatch") else "title_artist_mismatch"
+                    reasons[key] = f"filename: {why}"
 
     if config.LOSSLESS_CHECK_ENABLED and os.path.splitext(path)[1].lower() in CHECKABLE_EXTS:
         verdict: str

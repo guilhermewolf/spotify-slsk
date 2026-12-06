@@ -103,8 +103,8 @@ class TestVerifyFile:
         fname = "01 - Working Men's Club - Widow (Gabe Gurnsey Remix)(Explicit).flac"
         r = _problems(conn, pl, tags, "t1", "Club - Gabe Remix", "Fabø, Gabe", fname,
                       ("Club - Gabe Remix", "Fabø, Gabe", 380.0, None))
-        assert r["problems"] == ["title_artist_mismatch", "duration_off"]
-        assert r["evidence"]["reasons"]["title_artist_mismatch"] == (
+        assert r["problems"] == ["version_mismatch", "duration_off"]
+        assert r["evidence"]["reasons"]["version_mismatch"] == (
             "filename: version mismatch (by gabe gurnsey vs expected gabe)"
         )
 

@@ -186,14 +186,16 @@ def version_credits(text: str | None, title: str = "") -> list[frozenset[str]]:
 
 
 def remixer_mismatch(expected_title: str, file_title: str) -> bool:
-    """True when both sides name who made the version and no segment of the
-    file names exactly the expected people. Whole names: "Gabe" is not
-    "Gabe Gurnsey". A side that names nobody gives no verdict."""
+    """True when both sides name who made the version and the file does not
+    name exactly the expected people: each expected segment's set must be a
+    segment of the file ("- Gabe Remix - Dave Edit"), or all of them together
+    one segment. Whole names: "Gabe" is not "Gabe Gurnsey". A side that names
+    nobody gives no verdict."""
     expected = version_credits(expected_title, expected_title)
     found = version_credits(file_title, expected_title)
     if not expected or not found:
         return False
-    return frozenset().union(*expected) not in found
+    return not (all(e in found for e in expected) or frozenset().union(*expected) in found)
 
 
 def version_mismatch(expected_title: str, file_title: str, artist: str = "") -> bool:
