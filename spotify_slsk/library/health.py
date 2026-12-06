@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -59,7 +60,7 @@ from ..matching.tracks import score_track_match
 from ..utils import fmt_duration, free_path
 
 # Bump when the identity rules below change: every file is re-verified once.
-RULES_VERSION = 2
+RULES_VERSION = 3
 
 # A differing ISRC alone is not a problem (singles, albums, remasters and
 # compilations carry different ISRCs for the same song): it is stored as
@@ -205,6 +206,17 @@ def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> 
         longer_ok = version_tier(os.path.basename(path)) < version_tier(row["name"])
         if _duration_off(length - expected, longer_ok=longer_ok):
             reasons["duration_off"] = f"{fmt_duration(length)} vs {fmt_duration(expected)}"
+            # Tags can't clear a file (every import writes the Spotify tags),
+            # so the name is the other witness. Both must agree: a name that
+            # isn't this title/version AND a length that isn't this track's.
+            # A name that only omits the artist ("01 Test Drive") or carries
+            # no words at all ("a.flac") is no verdict.
+            base = os.path.basename(path)
+            if "title_artist_mismatch" not in reasons and "version_mismatch" not in reasons \
+                    and re.search(r"[^\W\d_]{2,}", os.path.splitext(base)[0]):
+                _, why = filename_match(base, row["name"], row["artists"])
+                if why and why != "artist not in filename or folder":
+                    reasons["title_artist_mismatch"] = f"filename: {why}"
 
     if config.LOSSLESS_CHECK_ENABLED and os.path.splitext(path)[1].lower() in CHECKABLE_EXTS:
         verdict: str

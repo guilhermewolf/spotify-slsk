@@ -213,7 +213,10 @@ off). On the Library health page it is an info-only "ISRC differs" note.
 **Library health.** The **Library health** page lists files already in the
 library that fail the current rules: wrong song (title/artist, version),
 duration off, fake or suspect lossless, missing file — with the evidence
-(expected vs file tags, durations, cutoff). Press **Scan library** (or set
+(expected vs file tags, durations, cutoff). Imports write the Spotify tags,
+so a wrong file imported earlier carries the right tags; the scan also flags
+it as a wrong song when its *filename* is not that title/version **and** its
+real length is off (either one alone is not enough). Press **Scan library** (or set
 `LIBRARY_SCAN_INTERVAL_HOURS`); the daemon checks up to 200 files / 120 s per
 cycle and only re-checks files that changed. For each finding:
 
