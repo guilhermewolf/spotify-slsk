@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.1](https://github.com/guilhermewolf/spotify-slsk/compare/v2.3.0...v2.3.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **metadata:** log why FlareSolverr failed instead of the original 403 ([37699cb](https://github.com/guilhermewolf/spotify-slsk/commit/37699cbbd8bf9fa965835ab3bbdafc51f3a328d1))
+* **metadata:** log why FlareSolverr failed instead of the original 403 ([40e2aaf](https://github.com/guilhermewolf/spotify-slsk/commit/40e2aafdb73bd9e4d732ad61e3f143a0f58d92de))
+
 ## [2.3.0](https://github.com/guilhermewolf/spotify-slsk/compare/v2.2.0...v2.3.0) (2026-12-06)
 
 
