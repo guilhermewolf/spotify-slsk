@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.2](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.1...v2.1.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **library:** no wrong song through reconcile or cross-playlist links ([913f0db](https://github.com/guilhermewolf/spotify-slsk/commit/913f0db871b20c53459132e08f8ae7554bb5cb07))
+* **matching:** a title named only inside the artist credit is not the track ([e201c2e](https://github.com/guilhermewolf/spotify-slsk/commit/e201c2e501dfefbaa846de55ef0d711e842b9171))
+* stop wrong songs entering through reconcile and cross-playlist links ([b669be6](https://github.com/guilhermewolf/spotify-slsk/commit/b669be65e77bda33d8b89c461cd2e974ef9ea068))
+
 ## [2.1.1](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.0...v2.1.1) (2026-12-01)
 
 
