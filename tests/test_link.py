@@ -41,8 +41,8 @@ def lib(tmp_path, sandbox_dirs, monkeypatch):
     conn.close()
 
 
-def _track(tid="t1", isrc="GBAYE0601498"):
-    return Track(tid, "Song", "Artist", "Album", "pl_b", isrc=isrc)
+def _track(tid="t1", isrc="GBAYE0601498", duration_ms=500):  # silence.mp3 is 0.5 s
+    return Track(tid, "Song", "Artist", "Album", "pl_b", duration_ms=duration_ms, isrc=isrc)
 
 
 class TestLink:
@@ -132,6 +132,26 @@ class TestHardlinksStayIndependent:
         assert (checked, finished) == (2, True)
         for table in ("pl_a", "pl_b"):
             assert db.get_file_check(conn, table, "t1")["problems"] == []
+
+
+class TestLinkVerifiesTheSource:
+    """A downloaded source row proves nothing about its file: legacy imports
+    and the old reconcile put wrong songs on rows, and linking spread each
+    into every playlist with that track (31 of the wrong rows found in prod)."""
+
+    def test_a_wrongly_named_source_is_not_linked(self, lib):
+        conn, src, playlists, searched = lib
+        wrong = src.with_name("01 - Big Boys Don't Cry.mp3")
+        src.rename(wrong)
+        db.update_download_status(conn, "t1", "pl_a", success=True, file_path=str(wrong))
+        assert not acquire.link_existing_copy(_track(), "pl_b", conn)
+        assert not (playlists / "pl_b").exists()
+
+    @pytest.mark.parametrize("duration_ms", [240_000, None])
+    def test_a_source_of_the_wrong_or_unknown_length_is_not_linked(self, lib, duration_ms):
+        conn, _, playlists, _ = lib
+        assert not acquire.link_existing_copy(_track(duration_ms=duration_ms), "pl_b", conn)
+        assert not (playlists / "pl_b").exists()
 
 
 def test_link_mode_setting_is_validated():

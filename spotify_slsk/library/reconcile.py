@@ -1,26 +1,27 @@
 """Startup reconciliation: match files already on disk to DB rows.
 
 Non-destructive by design: it only ever *records* a path for a row; it
-never moves or deletes a file. See matching.tracks._looks_like_match.
+never moves or deletes a file. A row only gets a file whose name passes the
+strict candidate rules and whose length matches Spotify's
+(health.identity_problem), and never one another row already points at: the
+old fuzzy matcher here pointed "I Need", "I Hear You" and "I M You" at the
+one "I Need You" file, with no history to show for it.
 """
 from __future__ import annotations
 
 import logging
 import os
-import re
 import sqlite3
 
 from mutagen import File as MutagenFile
 
 from .. import config
 from ..db import update_download_status
-from ..matching.tracks import (
-    _find_best_local_match,
-    _looks_like_match,
-    _split_artists,
-    _tokenize,
-)
+from ..importer.tags import audio_length_seconds
+from ..matching.normalize import expected_title_tokens, fold, strip_web_noise
+from ..matching.tracks import _looks_like_match
 from ..runtime_state import touch_heartbeat
+from .health import identity_problem
 
 
 def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
@@ -78,10 +79,12 @@ def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
     except Exception as e:
         logging.debug(f"[startup] Could not compute index diagnostics: {e}")
 
-    # Read DB rows: expect tuples -> (id, name, artists, album, path, downloaded)
+    # Read DB rows: (id, name, artists, album, path, downloaded, duration_ms)
     cursor = conn.cursor()
     try:
-        cursor.execute(f'SELECT id, name, artists, album, path, downloaded FROM "{table_name}"')
+        cursor.execute(
+            f'SELECT id, name, artists, album, path, downloaded, duration_ms FROM "{table_name}"'
+        )
         rows = cursor.fetchall()
     except Exception as e:
         logging.exception(f"[startup] Failed to fetch rows for {table_name}: {e}")
@@ -90,6 +93,8 @@ def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
     verified = 0
     updated = 0
     missing = 0
+    # A file belongs to at most one row of this playlist.
+    claimed = {row[4] for row in rows if row[4]}
 
     for row in rows:
         # A big playlist takes minutes here, longer than HEARTBEAT_STALE_SECONDS
@@ -113,8 +118,9 @@ def startup_check(conn: sqlite3.Connection, table_name: str) -> None:
 
         logging.debug(f"[startup] Trying to reconcile DB row: id={track_id} name='{track_name}' artist='{track_artist}'")
         # 2) Try to find a local match for this track
-        match_path = _find_best_local_match(file_index, track_name, track_artist)
+        match_path = _strict_local_match(file_index, claimed, track_name, track_artist, row[6])
         if match_path:
+            claimed.add(match_path)
             logging.info(f"[startup] Reconciled locally: [{track_artist}] {track_name} -> {match_path}")
             try:
                 # Your signature: update_download_status(conn, track_id, table_name, success=False, file_path=None)
@@ -147,39 +153,37 @@ def _read_audio_tags_safe(path: str):
         title = os.path.splitext(os.path.basename(path))[0]
     return title, artist
 
-def _derive_artist_title_from_stem(stem: str):
-    """
-    Parse from filename pattern '<artist> - <title>'.
-    Returns (artist_guess, title_guess). If pattern not present, title_guess=stem.
-    """
-    parts = re.split(r"\s+-\s+", stem, maxsplit=1)
-    if len(parts) == 2:
-        return parts[0].strip(), parts[1].strip()
-    return "", stem.strip()
-
 def _index_playlist_files(playlist_dir: str, audio_exts: tuple):
-    """Index local audio files with robust metadata and precomputed tokens."""
+    """Audio files under playlist_dir with their basename words, for a cheap
+    pre-filter before the strict check (which reads the audio header)."""
     index = []
     for root, _, files in os.walk(playlist_dir):
         for f in files:
             if not f.lower().endswith(audio_exts):
                 continue
-            path = os.path.join(root, f)
             stem = os.path.splitext(f)[0]
-            title_tag, artist_tag = _read_audio_tags_safe(path)
-            artist_guess, title_guess = _derive_artist_title_from_stem(stem)
-            artist = artist_tag or artist_guess
-            title = title_tag or title_guess or stem
             index.append({
-                "path": path,
-                "title": title,
-                "artist": artist,
-                "stem": stem,
-                "title_tokens": _tokenize(title),
-                "stem_tokens": _tokenize(stem),
-                "artist_set": _split_artists(artist),
+                "path": os.path.join(root, f),
+                "words": set(fold(strip_web_noise(stem)).split()),
             })
     return index
+
+
+def _strict_local_match(file_index, claimed, track_name, track_artist, duration_ms):
+    """First unclaimed file that is this track by name and length, or None."""
+    wanted = expected_title_tokens(track_name)
+    for item in file_index:
+        if item["path"] in claimed or not wanted <= item["words"]:
+            continue  # filename_match needs every title word in the name
+        if "length" not in item:
+            item["length"] = audio_length_seconds(item["path"])
+        problem = identity_problem(
+            item["path"], track_name, track_artist, duration_ms, length=item["length"]
+        )
+        if problem is None:
+            return item["path"]
+        logging.debug(f"[startup] {item['path']} is not '{track_name}': {problem}")
+    return None
 
 
 def _file_matches_track(file_path: str, track_name: str, track_artist: str) -> bool:

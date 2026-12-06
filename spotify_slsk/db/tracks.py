@@ -204,6 +204,23 @@ def backfill_spotify_fields(
         logging.error(f"Error backfilling Spotify fields in {table_name}: {e}")
 
 
+def clear_removed_positions(
+    conn: sqlite3.Connection, table_name: str, present_ids: list[str]
+) -> None:
+    """NULL the position of every row no longer in the Spotify playlist. The
+    row and its file stay (the library is append-only); a pending one is no
+    longer searched for (get_pending_tracks)."""
+    try:
+        with conn:
+            conn.execute(
+                f'UPDATE "{table_name}" SET position = NULL WHERE position IS NOT NULL '
+                f'AND id NOT IN (SELECT value FROM json_each(?))',
+                (json.dumps(present_ids),),
+            )
+    except sqlite3.Error as e:
+        logging.error(f"Error clearing removed tracks' positions in {table_name}: {e}")
+
+
 def fetch_all_tracks(conn: sqlite3.Connection, playlist_name: str) -> list[tuple[Any, ...]]:
     table_name = playlist_name
     cursor = conn.cursor()
@@ -328,6 +345,7 @@ def get_pending_tracks(conn: sqlite3.Connection, playlist_name: str) -> list[Tra
             SELECT id, name, artists, album, duration_ms, isrc
             FROM "{playlist_name}"
             WHERE downloaded = 0
+              AND position IS NOT NULL
               AND (suspended_until IS NULL OR suspended_until < CURRENT_TIMESTAMP)
         """)
         rows = cursor.fetchall()

@@ -183,9 +183,8 @@ class TestUpdateDownloadStatusOffByOne:
 class TestPendingTracks:
     def test_only_returns_undownloaded_unsuspended(self, conn):
         db.create_table(conn, "pl_test")
-        db.insert_track(conn, "pl_test", ("a", "Sa", "Art", "Alb"))
-        db.insert_track(conn, "pl_test", ("b", "Sb", "Art", "Alb"))
-        db.insert_track(conn, "pl_test", ("c", "Sc", "Art", "Alb"))
+        for pos, tid in enumerate("abc", start=1):
+            db.insert_track(conn, "pl_test", (tid, f"S{tid}", "Art", "Alb"), {"position": pos})
 
         db.update_download_status(conn, "a", "pl_test", success=True, file_path="/x")
         # Force b into suspended state
@@ -194,6 +193,17 @@ class TestPendingTracks:
 
         pending = db.get_pending_tracks(conn, "pl_test")
         assert [t.id for t in pending] == ["c"]
+
+    def test_a_track_that_left_the_playlist_is_not_searched(self, conn):
+        # Rotating playlists ("new releases") shed hundreds of tracks a week;
+        # hunting them forever, with no Spotify duration to check against,
+        # is where most wrong songs came from.
+        db.create_table(conn, "pl_test")
+        db.insert_track(conn, "pl_test", ("in", "S", "Art", "Alb"), {"position": 1})
+        db.insert_track(conn, "pl_test", ("gone", "S", "Art", "Alb"), {"position": 2})
+        db.clear_removed_positions(conn, "pl_test", ["in"])
+        assert [t.id for t in db.get_pending_tracks(conn, "pl_test")] == ["in"]
+        assert db.get_track(conn, "pl_test", "gone") is not None  # kept, not deleted
 
 
 class TestTriedFiles:

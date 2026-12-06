@@ -96,6 +96,37 @@ MAX_FILES_PER_STEP = 200
 MAX_SECONDS_PER_STEP = 120.0
 
 
+def identity_problem(
+    path: str, title: str, artists: str, duration_ms: int | None,
+    length: float | None = None,
+) -> str | None:
+    """Why a file already in the library is not this track, or None.
+
+    For the doors that put an existing file on a row without downloading it -
+    startup reconciliation and cross-playlist links. Tags can't be the
+    evidence there: an import writes the Spotify row's tags into the file,
+    so a wrong file carries the right tags forever. Stricter than a download,
+    because refusing only costs a download: the basename must pass the strict
+    candidate rules (matching.candidates.filename_match) artist included,
+    Spotify's length must be known and the real length within
+    MAX_DURATION_DIFF_SECONDS of it, with no allowance for a longer cut.
+    `length` skips the header read.
+    """
+    # Basename only: the playlist folder ("pl_house_...") is not evidence.
+    _, why = filename_match(os.path.basename(path), title, artists)
+    if why:
+        return why
+    if not duration_ms:
+        return "no Spotify length to confirm it"
+    if length is None:
+        length = audio_length_seconds(path)
+    if length is None:
+        return "unreadable audio length"
+    if abs(length - duration_ms / 1000) > config.MAX_DURATION_DIFF_SECONDS:
+        return f"duration {fmt_duration(length)} vs Spotify {fmt_duration(duration_ms / 1000)}"
+    return None
+
+
 def _stat(path: str | None) -> tuple[int | None, float | None]:
     try:
         st = os.stat(path) if path else None
