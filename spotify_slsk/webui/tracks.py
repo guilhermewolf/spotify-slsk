@@ -17,7 +17,7 @@ from flask import (
 )
 from flask.typing import ResponseReturnValue
 
-from .. import db, runtime_state
+from .. import config, db, runtime_state
 from ..importer import artwork
 from ..importer.tags import read_tags, spotify_tags, tag_diff, write_tags
 from ..metadata import beatport
@@ -114,8 +114,12 @@ def interactive_search_start(playlist_id: str, track_id: str) -> ResponseReturnV
     else:
         # Snapshot the blocklist here: the search thread gets no DB.
         is_blocked = db.load_blocklist(g.conn)
-        # Cached Beatport lengths only: the UI never fetches.
-        lengths = beatport.mix_lengths(db.get_beatport(g.conn, track_id))
+        # Cached Beatport lengths only (the UI never fetches), and only while
+        # the setting is on: the daemon's lookup() applies the same gate.
+        lengths = (
+            beatport.mix_lengths(db.get_beatport(g.conn, track_id))
+            if config.BEATPORT_ENABLED else None
+        )
 
         def _run():
             try:

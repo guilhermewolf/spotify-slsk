@@ -668,10 +668,11 @@ threaded through the download call chain. The real per-track cap is
   `__NEXT_DATA__` JSON of `www.beatport.com/search/tracks?q=<first artist +
   title without brackets/feat./" - " suffix>`, the query whose queryKey
   starts with `search-tracks` (never by index). Generic User-Agent, 2 s
-  throttle, 20 s timeout, no redirects. A result counts for a Spotify row
+  throttle (shutdown-interruptible; nothing is fetched once shutting down),
+  10 s timeout (keeps SIGTERM inside the 15 s stop budget), no redirects. A result counts for a Spotify row
   only on an equal ISRC, or equal `expected_title_tokens` of `"<track_name>
-  (<mix_name>)"`, every Spotify artist among the credited names (remixers
-  included, "(OZ)" disambiguators dropped) and no `version_mismatch` — never a
+  (<mix_name>)"`, every Spotify artist equal to a whole credited name (remixers
+  included, "(OZ)" disambiguators dropped; "Above" is not "Above & Beyond") and no `version_mismatch` — never a
   guess. `lookup` (daemon thread only: `search_and_download` before the
   waterfall, `process_downloaded_file` on import) caches matches for good and
   a miss (beatport_id 0 row) for 6 h; 403/503/timeout/unparsable page caches
@@ -681,10 +682,11 @@ threaded through the download call chain. The real per-track cap is
   over Spotify's length must be within the tolerance of a Beatport length of
   *that* mix (`mix_lengths`: tier → seconds); unknown mix → the old "any
   longer" allowance. Only ever tightens. The track page's interactive search
-  reads the cache only; the health scan does not use it. (2) `file_tags`:
+  reads the cache only, and only while `BEATPORT_ENABLED`; the health scan does not use it. (2) `file_tags`:
   BPM (integer), initial key ("G Minor" → "Gm"), genre, label, catalog
   number — from the ISRC-equal match, else the mix the file names, else any
-  match, and only if those agree on BPM and key; absent keys are never
+  match, and only if those agree on BPM and key; genre, label and catalog number
+  only where they all agree (compilation copies differ); absent keys are never
   written. Tags: Vorbis BPM/INITIALKEY/GENRE/LABEL/CATALOGNUMBER, ID3
   TBPM/TKEY/TCON/TPUB/TXXX:CATALOGNUMBER, MP4 tmpo/©gen + iTunes freeform
   initialkey/LABEL/CATALOGNUMBER; the track page's tag preview shows them.

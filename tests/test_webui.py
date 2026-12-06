@@ -715,6 +715,7 @@ class TestInteractiveSearchUI:
 
         def fake(artist, title, album=None, duration_ms=None, is_blocked=None, mix_lengths=None):
             captured.update(artist=artist, title=title, duration_ms=duration_ms)
+            self.mix_lengths = mix_lengths
             return [dict(self.CAND_OK), dict(self.CAND_BAD)]
 
         monkeypatch.setattr(slskd_search, "interactive_search", fake)
@@ -744,6 +745,19 @@ class TestInteractiveSearchUI:
         page = r.data.decode()
         assert page.index("Artist - Song.flac") < page.index("format not allowed: .wma")
         assert b"Artist - Song.flac" in client.get("/track/pid1/t1").data
+
+    def test_cached_beatport_lengths_follow_the_setting(self, app_tmp, client, monkeypatch):
+        from spotify_slsk import config
+
+        conn = db.create_connection(app_tmp.config["DB_PATH"])
+        db.save_beatport(conn, "t1", [{"beatport_id": 1, "mix_name": "Extended", "length_ms": 400_000}])
+        conn.close()
+        monkeypatch.setattr(config, "BEATPORT_ENABLED", True)
+        self._search(app_tmp, client, monkeypatch)
+        assert self.mix_lengths == {0: [400.0]}
+        monkeypatch.setattr(config, "BEATPORT_ENABLED", False)
+        self._search(app_tmp, client, monkeypatch)
+        assert self.mix_lengths is None
 
     def test_rejections_group_by_reason_biggest_first(self):
         from spotify_slsk.webui.helpers import group_by_reason

@@ -36,10 +36,11 @@ from ..matching.normalize import (
     version_mismatch,
     version_tier,
 )
+from ..slskd import client as slskd_client
 
 SEARCH_URL = "https://www.beatport.com/search/tracks"
 USER_AGENT = f"spotify-slsk/{__version__} (+https://github.com/guilhermewolf/spotify-slsk)"
-TIMEOUT = 20
+TIMEOUT = 10  # not interruptible: keeps a SIGTERM mid-request inside the 15 s stop budget
 MIN_INTERVAL = 2.0
 MISS_TTL = 6 * 3600
 UNAVAILABLE_BACKOFF = 1800
@@ -133,7 +134,9 @@ def search(artists: str, title: str) -> list[BeatportTrack] | None:
     now = time.monotonic()
     if now < _unavailable_until:
         return None
-    time.sleep(max(0.0, _last_request + MIN_INTERVAL - now))
+    if slskd_client.interruptible_sleep(max(0.0, _last_request + MIN_INTERVAL - now)) \
+            or slskd_client.shutting_down():
+        return None
     _last_request = time.monotonic()
     try:
         resp = requests.get(
@@ -144,7 +147,7 @@ def search(artists: str, title: str) -> list[BeatportTrack] | None:
         why = f"HTTP {resp.status_code}" if resp.status_code != 200 else "no search results on the page"
     except Exception as e:
         tracks, why = None, type(e).__name__
-    if tracks is None:
+    if tracks is None and not slskd_client.shutting_down():
         logging.warning(f"Beatport unavailable ({why}); not asking again for {UNAVAILABLE_BACKOFF // 60} min")
         _unavailable_until = time.monotonic() + UNAVAILABLE_BACKOFF
     return tracks
@@ -158,7 +161,8 @@ def matches(track: BeatportTrack, row: dict[str, Any]) -> bool:
     full = f"{track['title']} ({track['mix_name']})" if track["mix_name"] else track["title"]
     if expected_title_tokens(row.get("name")) != expected_title_tokens(full):
         return False
-    credited = {n for a in track["artists"] for n in credited_names(a)}
+    # Whole credited names only: "Above" is not "Above & Beyond".
+    credited = {(credited_names(a) or [""])[0] for a in track["artists"]}
     wanted = row.get("artist_list") or credited_names(row.get("artists"))[1:] or credited_names(row.get("artists"))
     if not wanted or not all((credited_names(a) or [""])[0] in credited for a in wanted):
         return False
@@ -215,7 +219,9 @@ def _initial_key(key: str) -> str:
 def file_tags(rows: list[dict[str, Any]], file_name: str, isrc: str | None) -> Tags:
     """BPM / key / genre / label / catalog number for a file: from the
     Beatport track with the file's ISRC, else the mix the file names, else
-    any match - and only when those candidates agree on BPM and key."""
+    any match - and only when those candidates agree on BPM and key. Genre,
+    label and catalog number are written only where every candidate agrees
+    (a compilation copy of the same mix carries another label)."""
     rows = [r for r in rows if r.get("beatport_id")]
     pick = (
         [r for r in rows if isrc and r.get("isrc") == isrc]
@@ -225,11 +231,16 @@ def file_tags(rows: list[dict[str, Any]], file_name: str, isrc: str | None) -> T
     if not pick or len({(r.get("bpm"), r.get("key")) for r in pick}) > 1:
         return {}
     r = pick[0]
+
+    def agreed(key: str) -> str:
+        found = {p.get(key) or "" for p in pick}
+        return found.pop() if len(found) == 1 else ""
+
     values = {
         "bpm": str(round(r["bpm"])) if r.get("bpm") else "",
         "initial_key": _initial_key(r["key"]) if r.get("key") else "",
-        "genre": r.get("genre") or "",
-        "label": r.get("label") or "",
-        "catalog_number": r.get("catalog_number") or "",
+        "genre": agreed("genre"),
+        "label": agreed("label"),
+        "catalog_number": agreed("catalog_number"),
     }
     return {k: [v] for k, v in values.items() if v}

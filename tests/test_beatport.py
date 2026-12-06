@@ -108,6 +108,12 @@ class TestMatches:
             "artist_list": ["Bob Marley & The Wailers", "FISHER"],
         })
 
+    def test_a_piece_of_a_duo_is_not_the_duo(self):
+        # "Above" (or "Beyond") must not borrow Above & Beyond's track.
+        duo = {**_parsed()[10766349], "artists": ["Above & Beyond"]}
+        assert not beatport.matches(duo, {**LOSING_IT, "artists": "Above", "artist_list": ["Above"]})
+        assert beatport.matches(duo, {**LOSING_IT, "artists": "Above & Beyond", "artist_list": ["Above & Beyond"]})
+
     def test_equal_isrc_is_enough(self):
         stop_it = _parsed()[9882082]
         assert beatport.matches(stop_it, {**LOSING_IT, "isrc": "GB-KQU-17-92956"})
@@ -119,7 +125,7 @@ class TestLookupCache:
         rows = beatport.lookup(conn, "pl_x", "sp1")
         assert [r["beatport_id"] for r in rows] == [10766349]
         assert calls[0][1]["params"] == {"q": "FISHER Losing It"}
-        assert calls[0][1]["timeout"] == 20
+        assert calls[0][1]["timeout"] == beatport.TIMEOUT == 10
         assert calls[0][1]["headers"]["User-Agent"].startswith("spotify-slsk/")
         again = beatport.lookup(conn, "pl_x", "sp1")
         assert len(calls) == 1
@@ -149,6 +155,12 @@ class TestLookupCache:
             raise beatport.requests.Timeout("slow")
         monkeypatch.setattr(beatport.requests, "get", boom)
         assert beatport.lookup(conn, "pl_x", "sp1") == []
+
+    def test_shutdown_makes_no_request_and_no_backoff(self, conn, http, monkeypatch):
+        calls, _ = http
+        monkeypatch.setattr(beatport.slskd_client, "shutting_down", lambda: True)
+        assert beatport.search("FISHER", "Losing It") is None
+        assert calls == [] and beatport._unavailable_until == 0.0
 
     def test_disabled_makes_no_request(self, conn, http, monkeypatch):
         calls, _ = http
@@ -239,6 +251,13 @@ class TestFileTags:
         assert beatport.file_tags(rows, "Losing It.flac", "CA5KR1821203")["bpm"] == ["125"]
         assert beatport.file_tags([], "x.flac", None) == {}
 
+    def test_compilation_copy_keeps_only_what_agrees(self):
+        # Same mix on another label: BPM/key agree, label/catalog don't.
+        rows = ROWS + [{**ROWS[0], "beatport_id": 2, "label": "Comp Label", "catalog_number": "COMP01", "isrc": None}]
+        assert beatport.file_tags(rows, "Losing It (Extended Mix).flac", None) == {
+            "bpm": ["125"], "initial_key": ["G"], "genre": ["Tech House"],
+        }
+
     @pytest.mark.parametrize("ext", ["mp3", "flac", "m4a", "aiff"])
     def test_written_and_read_back_per_format(self, tmp_path, ext):
         path = tmp_path / f"song.{ext}"
@@ -270,3 +289,35 @@ class TestFileTags:
         assert ok is True
         assert written[0]["title"] == ["Losing It"]
         assert (written[0]["bpm"], written[0]["initial_key"]) == (["125"], ["G"])
+
+
+class TestImportIsrcConflictLength:
+    """ISRC conflict + an Extended file: at import, Beatport's Extended length
+    bounds the 'longer cut' allowance just as in the search phase."""
+
+    def _import(self, conn, monkeypatch, downloads, length):
+        db.insert_track(conn, "pl_x", ("sp2", "Losing It", "FISHER", "Losing It", 180_000, "CA5KR1821203"))
+        monkeypatch.setattr(config, "MAX_DURATION_DIFF_SECONDS", 15)
+        monkeypatch.setattr(config, "LOSSLESS_CHECK_ENABLED", False)
+        monkeypatch.setattr(config, "EMBED_COVER_ART", False)
+        monkeypatch.setattr(beatport, "lookup", lambda c, t, i: ROWS)
+        monkeypatch.setattr(importer_process, "extract_metadata_from_file", lambda p: ("Losing It", "FISHER", "A"))
+        monkeypatch.setattr(importer_process, "read_isrc", lambda p: "GBXXX0000001")
+        monkeypatch.setattr(importer_process, "audio_length_seconds", lambda p: length)
+        monkeypatch.setattr(importer_process, "tag_audio_file", lambda path, t, cover=None: True)
+        f = downloads / "FISHER - Losing It (Extended Mix).mp3"
+        f.write_bytes(b"audio")
+        ok, _ = importer_process.process_downloaded_file(str(f), "pl_x", conn, track_id="sp2")
+        return ok, f
+
+    def test_extended_of_beatport_length_is_imported(self, conn, monkeypatch, sandbox_dirs):
+        ok, _ = self._import(conn, monkeypatch, sandbox_dirs[0], 405.0)
+        assert ok is True
+
+    def test_extended_far_from_beatport_length_is_rejected(self, conn, monkeypatch, sandbox_dirs):
+        ok, f = self._import(conn, monkeypatch, sandbox_dirs[0], 330.0)
+        assert ok is False and not f.exists()
+        assert db.list_blocklist(conn) == []
+        assert db.list_history(conn, event="import_rejected")[0]["data"]["reason"] == (
+            "duration 5:30 vs 3:00 + ISRC mismatch (file GBXXX0000001, expected CA5KR1821203)"
+        )
