@@ -149,7 +149,8 @@ def search(artists: str, title: str) -> list[BeatportTrack] | None:
         tracks = parse_search_page(html) if status == 200 else None
         why = f"HTTP {status}" if status != 200 else "no search results on the page"
     except Exception as e:
-        tracks, why = None, type(e).__name__
+        tracks = None
+        why = str(e) if str(e).startswith("FlareSolverr:") else type(e).__name__
     if tracks is None and not slskd_client.shutting_down():
         logging.warning(f"Beatport unavailable ({why}); not asking again for {UNAVAILABLE_BACKOFF // 60} min")
         _unavailable_until = time.monotonic() + UNAVAILABLE_BACKOFF
@@ -173,7 +174,8 @@ def _fetch(url: str, params: dict[str, str]) -> tuple[int, str]:
     ).json()
     solution = solved.get("solution") or {}
     if solved.get("status") != "ok" or not solution.get("response"):
-        return int(solution.get("status") or resp.status_code), ""
+        # Not "HTTP 403": the log must tell a failed solve from no solver.
+        raise RuntimeError(f"FlareSolverr: {str(solved.get('message') or solved.get('status'))[:120]}")
     return int(solution.get("status") or 200), solution["response"]
 
 

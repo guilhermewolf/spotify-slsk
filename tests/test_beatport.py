@@ -374,11 +374,13 @@ class TestFlareSolverr:
         assert beatport.search("FISHER", "Losing It") is None
         assert posted == [] and beatport._unavailable_until > 0
 
-    def test_solver_failure_is_unavailable_not_an_error(self, solver):
+    def test_solver_failure_is_unavailable_not_an_error(self, solver, caplog):
         _, responses, _, replies = solver
         responses.append(_Resp(503, "challenge"))
         replies.append({"status": "error", "message": "Challenge not solved"})
-        assert beatport.search("FISHER", "Losing It") is None
+        with caplog.at_level("WARNING"):
+            assert beatport.search("FISHER", "Losing It") is None
+        assert "FlareSolverr: Challenge not solved" in caplog.text
         assert beatport._unavailable_until > 0
 
     def test_solver_down_never_raises(self, solver, monkeypatch):
