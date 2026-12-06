@@ -530,6 +530,28 @@ class TestSchemaMigrations:
         assert (track["track_number"], track["track_total"], track["position"]) == (3, 12, 7)
         conn.close()
 
+    def test_v9_db_upgrades_to_v10(self, tmp_path):
+        """v10 adds the global beatport_tracks cache; nothing else changes
+        and no resync is needed."""
+        path = str(tmp_path / "v9.db")
+        conn = db.create_connection(path)
+        db.create_table(conn, "pl_v9")
+        db.upsert_playlist_meta(conn, "pid", "pl_v9", "V9", "snap")
+        conn.execute("DROP TABLE beatport_tracks")
+        conn.execute("PRAGMA user_version = 9")
+        conn.commit()
+        conn.close()
+
+        conn = db.create_connection(path)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert db.get_playlist_meta(conn, "pid")[0] == "snap"  # no resync
+        assert db.get_beatport(conn, "sp1") == []
+        db.save_beatport(conn, "sp1", [])  # miss marker
+        assert [r["beatport_id"] for r in db.get_beatport(conn, "sp1")] == [0]
+        db.save_beatport(conn, "sp1", [{"beatport_id": 7, "mix_name": "Extended", "length_ms": 1}])
+        assert [(r["beatport_id"], r["mix_name"]) for r in db.get_beatport(conn, "sp1")] == [(7, "Extended")]
+        conn.close()
+
     def test_existing_rows_survive_reopening(self, tmp_path):
         path = str(tmp_path / "reopen.db")
         conn = db.create_connection(path)

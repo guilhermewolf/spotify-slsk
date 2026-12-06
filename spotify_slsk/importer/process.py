@@ -25,10 +25,11 @@ from ..db import (
     update_download_status,
 )
 from ..library.naming import file_name
-from ..matching.candidates import _duration_off, filename_match
+from ..matching.candidates import _duration_off, filename_match, mix_diffs
 from ..matching.normalize import version_mismatch, version_tier
 from ..matching.quality import quality_of_file
 from ..matching.tracks import find_closest_match, score_track_match
+from ..metadata import beatport
 from ..models import Candidate, Track
 from ..utils import fmt_duration, free_path
 from . import artwork, fingerprint
@@ -172,7 +173,9 @@ def process_downloaded_file(
     expected_isrc = file_isrc = isrc_conflict = None
     expected_ms = None
     expected_name = ""
+    beatport_rows: list[dict] = []
     if not reconcile and track_id is not None:
+        beatport_rows = beatport.lookup(conn, playlist_name, track_id)
         row = get_track(conn, playlist_name, track_id) or {}
         expected_isrc, expected_ms = normalize_isrc(row.get("isrc")), row.get("duration_ms")
         expected_name = row.get("name") or ""
@@ -231,8 +234,12 @@ def process_downloaded_file(
 
     if isrc_conflict and expected_ms and config.MAX_DURATION_DIFF_SECONDS > 0:
         length = audio_length_seconds(file_path)
-        longer_ok = version_tier(os.path.basename(file_path)) < version_tier(expected_name)
-        if length is not None and _duration_off(length - expected_ms / 1000, longer_ok=longer_ok):
+        base = os.path.basename(file_path)
+        longer_ok = version_tier(base) < version_tier(expected_name)
+        if length is not None and _duration_off(
+            length - expected_ms / 1000, longer_ok=longer_ok,
+            mix_diffs=mix_diffs(beatport.mix_lengths(beatport_rows), base, length),
+        ):
             reason = _with_isrc(
                 f"duration {fmt_duration(length)} vs {fmt_duration(expected_ms / 1000)}"
             )
@@ -280,9 +287,13 @@ def process_downloaded_file(
 
     # Tag from Spotify (the verified row), not from the peer's tags. On an
     # ISRC conflict the file's own ISRC is kept ("" = leave it alone).
+    tags = spotify_tags(row, isrc="" if isrc_conflict else (expected_isrc or file_isrc))
+    # DJ fields from Beatport, only when known (absent keys are left alone).
+    tags.update(beatport.file_tags(
+        beatport_rows, os.path.basename(file_path), file_isrc or expected_isrc,
+    ))
     tag_audio_file(
-        file_path,
-        spotify_tags(row, isrc="" if isrc_conflict else (expected_isrc or file_isrc)),
+        file_path, tags,
         cover=artwork.album_cover(row) if config.EMBED_COVER_ART else None,
     )
 

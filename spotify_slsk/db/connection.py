@@ -2,7 +2,7 @@
 import logging
 import sqlite3
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def _apply_pragmas(conn: sqlite3.Connection) -> None:
@@ -265,6 +265,29 @@ def _ensure_tasks_table(conn: sqlite3.Connection) -> None:
         logging.error(f"Error ensuring tasks: {e}")
 
 
+def _ensure_beatport_table(conn: sqlite3.Connection) -> None:
+    """Beatport metadata per Spotify track (schema v10, db.beatport)."""
+    try:
+        with conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS beatport_tracks ("
+                "spotify_id TEXT NOT NULL, "
+                "beatport_id INTEGER NOT NULL, "
+                "mix_name TEXT, "
+                "length_ms INTEGER, "
+                "bpm REAL, "
+                "key TEXT, "
+                "genre TEXT, "
+                "label TEXT, "
+                "isrc TEXT, "
+                "catalog_number TEXT, "
+                "fetched_at REAL NOT NULL, "
+                "PRIMARY KEY (spotify_id, beatport_id))"
+            )
+    except sqlite3.Error as e:
+        logging.error(f"Error ensuring beatport_tracks: {e}")
+
+
 def create_connection(db_file: str) -> sqlite3.Connection | None:
     try:
         conn = sqlite3.connect(db_file, timeout=30)
@@ -277,6 +300,7 @@ def create_connection(db_file: str) -> sqlite3.Connection | None:
         _ensure_file_checks_table(conn)
         _ensure_recycle_bin_table(conn)
         _ensure_tasks_table(conn)
+        _ensure_beatport_table(conn)
         _ensure_schema_version(conn)
 
         # sqlite3.connect() succeeds on a corrupt or non-SQLite file — the

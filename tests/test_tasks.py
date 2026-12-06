@@ -46,7 +46,7 @@ class TestTable:
         c.commit()
         c.close()
         c = db.create_connection(path)
-        assert c.execute("PRAGMA user_version").fetchone()[0] == 9 == db.SCHEMA_VERSION
+        assert c.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
         assert db.queue_task(c, "x")
         assert db.get_playlist_meta(c, "pid")[0] == "snap"  # v8 -> v9 needs no resync
         c.close()
