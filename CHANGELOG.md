@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.0](https://github.com/guilhermewolf/spotify-slsk/compare/v2.2.0...v2.3.0) (2026-12-06)
+
+
+### Features
+
+* **metadata:** retry Cloudflare-refused Beatport searches through FlareSolverr ([b8a1760](https://github.com/guilhermewolf/spotify-slsk/commit/b8a1760c339bd8fa53d57b0ab1846b75272dbeaa))
+* **metadata:** retry Cloudflare-refused Beatport searches through FlareSolverr ([7f150e4](https://github.com/guilhermewolf/spotify-slsk/commit/7f150e4265c41135882df18a65fe9b4bdc034dec))
+
 ## [2.2.0](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.2...v2.2.0) (2026-12-06)
 
 
