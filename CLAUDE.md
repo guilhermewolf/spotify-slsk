@@ -554,7 +554,7 @@ see `SETTINGS_SPEC` and `validate_setting` in `spotify_slsk/config.py`:
   `choice:hardlink|copy|off`), `WRITE_M3U` (1), `WRITE_PLAYLIST_COVER` (1),
   `RECYCLE_BIN_RETENTION_DAYS` (0 = keep forever), `BEATPORT_ENABLED` (1, kind
   `bool`; conftest forces it off — tests/test_beatport.py turns it on with
-  `requests.get` mocked on the module)
+  `requests.get` mocked on the module), `FLARESOLVERR_URL` (empty; kind `url`)
 - Notifications: `NTFY_URL`, `NTFY_TOPIC` (kinds `url`/`text`; env still
   works as the default), `NTFY_EVENTS` (playlist_synced, cycle_summary,
   health_issue, health_restored), `WEBHOOK_URL`, `WEBHOOK_HEADER_NAME` (kind
@@ -708,7 +708,13 @@ threaded through the download call chain. The real per-track cap is
   title without brackets/feat./" - " suffix>`, the query whose queryKey
   starts with `search-tracks` (never by index). Generic User-Agent, 2 s
   throttle (shutdown-interruptible; nothing is fetched once shutting down),
-  10 s timeout (keeps SIGTERM inside the 15 s stop budget), no redirects. A result counts for a Spotify row
+  10 s timeout (keeps SIGTERM inside the 15 s stop budget), no redirects.
+  Cloudflare refuses plain requests from many networks (the prod NAS gets
+  403): with `FLARESOLVERR_URL` set, a 403/503 is retried through
+  FlareSolverr's `POST /v1 {"cmd": "request.get"}` (60 s solve, ~10 s
+  measured; a SIGTERM mid-solve only loses that search). Its `cf_clearance`
+  cookie is **not** reused: it is bound to the browser's TLS fingerprint and
+  a plain GET carrying it was still refused (measured). A result counts for a Spotify row
   only on an equal ISRC, or equal `expected_title_tokens` of `"<track_name>
   (<mix_name>)"`, every Spotify artist equal to a whole credited name (remixers
   included, "(OZ)" disambiguators dropped; "Above" is not "Above & Beyond") and no `version_mismatch` — never a

@@ -51,6 +51,7 @@ def http(monkeypatch):
     monkeypatch.setattr(config, "BEATPORT_ENABLED", True)
     monkeypatch.setattr(beatport, "MIN_INTERVAL", 0.0)
     monkeypatch.setattr(beatport, "_unavailable_until", 0.0)
+    monkeypatch.setattr(config, "FLARESOLVERR_URL", "")
 
     def fake_get(url, **kw):
         calls.append((url, kw))
@@ -321,3 +322,71 @@ class TestImportIsrcConflictLength:
         assert db.list_history(conn, event="import_rejected")[0]["data"]["reason"] == (
             "duration 5:30 vs 3:00 + ISRC mismatch (file GBXXX0000001, expected CA5KR1821203)"
         )
+
+
+class _SolverResp:
+    def __init__(self, body):
+        self.body = body
+
+    def json(self):
+        return self.body
+
+
+class TestFlareSolverr:
+    SOLVED = {"status": "ok", "solution": {
+        "status": 200, "response": PAGE, "userAgent": "Mozilla/5.0 solver",
+        "cookies": [{"name": "cf_clearance", "value": "abc"}],
+    }}
+
+    @pytest.fixture
+    def solver(self, http, monkeypatch):
+        calls, responses = http
+        posts = []
+        replies = []
+        monkeypatch.setattr(config, "FLARESOLVERR_URL", "http://flaresolverr:8191/")
+
+        def fake_post(url, **kw):
+            posts.append((url, kw))
+            return _SolverResp(replies.pop(0) if replies else self.SOLVED)
+
+        monkeypatch.setattr(beatport.requests, "post", fake_post)
+        return calls, responses, posts, replies
+
+    def test_cloudflare_refusal_is_solved(self, solver):
+        calls, responses, posts, _ = solver
+        responses.append(_Resp(403, "challenge"))
+        assert beatport.search("FISHER", "Losing It")
+        url, kw = posts[0]
+        assert url == "http://flaresolverr:8191/v1"
+        assert kw["json"]["cmd"] == "request.get"
+        assert kw["json"]["url"].startswith(beatport.SEARCH_URL + "?q=FISHER")
+
+    def test_a_direct_answer_needs_no_solver(self, solver):
+        _, _, posts, _ = solver
+        assert beatport.search("FISHER", "Losing It")
+        assert posts == []
+
+    def test_without_solver_a_refusal_backs_off(self, http, monkeypatch):
+        _, responses = http
+        posted = []
+        monkeypatch.setattr(beatport.requests, "post", lambda *a, **k: posted.append(a))
+        responses.append(_Resp(403, "challenge"))
+        assert beatport.search("FISHER", "Losing It") is None
+        assert posted == [] and beatport._unavailable_until > 0
+
+    def test_solver_failure_is_unavailable_not_an_error(self, solver):
+        _, responses, _, replies = solver
+        responses.append(_Resp(503, "challenge"))
+        replies.append({"status": "error", "message": "Challenge not solved"})
+        assert beatport.search("FISHER", "Losing It") is None
+        assert beatport._unavailable_until > 0
+
+    def test_solver_down_never_raises(self, solver, monkeypatch):
+        _, responses, _, _ = solver
+        responses.append(_Resp(403, "challenge"))
+
+        def down(*a, **k):
+            raise beatport.requests.ConnectionError("refused")
+
+        monkeypatch.setattr(beatport.requests, "post", down)
+        assert beatport.search("FISHER", "Losing It") is None

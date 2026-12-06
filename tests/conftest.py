@@ -50,6 +50,7 @@ _ISOLATED_ENV = {
     # Off so no search test tries to scrape Beatport; tests/test_beatport.py
     # switches it on with the HTTP boundary mocked.
     "BEATPORT_ENABLED": "0",
+    "FLARESOLVERR_URL": "",
     "LOGLEVEL": "CRITICAL",
     "LIB_LOGLEVEL": "CRITICAL",
 }

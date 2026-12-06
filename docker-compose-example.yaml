@@ -32,3 +32,9 @@ services:
     ports:
       - "127.0.0.1:5030:5030"
     restart: unless-stopped
+
+  # Optional: lets the Beatport lookup through Cloudflare. Set
+  # FLARESOLVERR_URL=http://flaresolverr:8191 (env or /settings).
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
+    restart: unless-stopped
