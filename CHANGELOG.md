@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.2.0](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.2...v2.2.0) (2026-12-06)
+
+
+### Features
+
+* AcoustID fingerprint check, Beatport metadata, remixer-aware matching ([df9a35a](https://github.com/guilhermewolf/spotify-slsk/commit/df9a35aa181bbf330ee0d252c4c3d04f568b6e84))
+* **importer:** verify downloads by AcoustID audio fingerprint ([90a91f4](https://github.com/guilhermewolf/spotify-slsk/commit/90a91f434246eb33fa246f27dce250ffbc926d55))
+* **metadata:** Beatport as a second metadata source ([1e66010](https://github.com/guilhermewolf/spotify-slsk/commit/1e6601088f0d0f1a50c5392e345524b1e4f1a136))
+
+
+### Bug Fixes
+
+* **health:** flag a wrong song by its filename and length together ([aa0c4df](https://github.com/guilhermewolf/spotify-slsk/commit/aa0c4dfaf175678087c48cf42ffbbc8f53b2ad36))
+* **importer:** no fingerprint rejection of live or named-mix tracks ([f7231a1](https://github.com/guilhermewolf/spotify-slsk/commit/f7231a1d9e88d2a9163c4f8d2e441513936bc85e))
+* **matching:** a title with two credited segments matches itself ([d62b435](https://github.com/guilhermewolf/spotify-slsk/commit/d62b435ba6b450ec24029d34534a465fbaa66319))
+* **matching:** compare remixers, not just "a remix" ([87b7878](https://github.com/guilhermewolf/spotify-slsk/commit/87b787829442aebebcf000ddbdedbec4d9077bf4))
+* **metadata:** tighten Beatport matching, tags and shutdown ([d39af32](https://github.com/guilhermewolf/spotify-slsk/commit/d39af32f06d6955123c6008e2f8e28c96b743e78))
+
 ## [2.1.2](https://github.com/guilhermewolf/spotify-slsk/compare/v2.1.1...v2.1.2) (2026-12-06)
 
 
