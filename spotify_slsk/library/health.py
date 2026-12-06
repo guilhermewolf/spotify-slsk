@@ -146,9 +146,11 @@ def _cached_fingerprint(
     check: dict[str, Any] | None, path: str, size: int | None, mtime: float | None,
 ) -> dict[str, Any] | None:
     """The stored fingerprint verdict for this exact file, unless it was an
-    infrastructure failure old enough to retry."""
+    infrastructure failure old enough to retry or judged by older rules."""
     fp = (check or {}).get("evidence", {}).get("fingerprint")
     if not fp or (fp.get("path"), fp.get("size"), fp.get("mtime")) != (path, size, mtime):
+        return None
+    if fp.get("rules") != fingerprint.RULES_VERSION:
         return None
     if fp.get("error") and time.time() - (fp.get("at") or 0) > FINGERPRINT_RETRY_SECONDS:
         return None

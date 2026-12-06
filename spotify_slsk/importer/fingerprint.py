@@ -29,10 +29,12 @@ from ..matching.normalize import (
     credited_names,
     expected_title_tokens,
     fold,
-    version_mismatch,
+    version_keywords,
 )
 
 MATCH, MISMATCH, UNKNOWN = "match", "mismatch", "unknown"
+# Bump when `judge` changes: the scan re-fingerprints verdicts from older rules.
+RULES_VERSION = 1
 
 API_URL = "https://api.acoustid.org/v2/lookup"
 USER_AGENT = f"spotify-slsk/{__version__} (+https://github.com/guilhermewolf/spotify-slsk)"
@@ -119,18 +121,22 @@ def lookup(fp: str, duration: float) -> tuple[list[dict[str, Any]] | None, str]:
         logging.warning(f"AcoustID lookup error (HTTP {resp.status_code}, code {code})")
         return None, f"lookup error (code {code})"
     recordings = []
-    for result in body.get("results") or []:
-        score = float(result.get("score") or 0)
-        for rec in result.get("recordings") or []:
-            if not isinstance(rec, dict):
-                continue
-            recordings.append({
-                "score": score,
-                "title": rec.get("title") or "",
-                "artist": ", ".join(a.get("name", "") for a in rec.get("artists") or []),
-                "length": rec.get("duration"),
-                "mbid": rec.get("id"),
-            })
+    try:
+        for result in body.get("results") or []:
+            score = float(result.get("score") or 0)
+            for rec in result.get("recordings") or []:
+                if not isinstance(rec, dict):
+                    continue
+                recordings.append({
+                    "score": score,
+                    "title": str(rec.get("title") or ""),
+                    "artist": ", ".join(str(a.get("name") or "") for a in rec.get("artists") or []),
+                    "length": rec.get("duration"),
+                    "mbid": rec.get("id"),
+                })
+    except (AttributeError, TypeError, ValueError) as e:
+        logging.warning(f"AcoustID response malformed: {type(e).__name__}")
+        return None, "bad response"
     return recordings, "ok"
 
 
@@ -164,10 +170,15 @@ def _latin(*texts: str) -> bool:
 def _classify(rec: dict[str, Any], title: str, artists: str) -> str:
     t = _title_sim(title, rec["title"])
     a = _artist_sim(artists, rec["artist"])
-    if t >= TITLE_MATCH and version_mismatch(title, rec["title"], artists):
+    expected_kw = version_keywords(title, artists)
+    found_kw = version_keywords(rec["title"], artists)
+    # A version the expected title lacks (a remix of the original) rejects.
+    # The reverse proves nothing: MusicBrainz keeps "live", "2019 Mix" etc.
+    # in the disambiguation, not the title, so the right recording reads plain.
+    if t >= TITLE_MATCH and found_kw - expected_kw:
         return MISMATCH
     if t >= TITLE_MATCH and a >= ARTIST_MATCH:
-        return MATCH
+        return UNKNOWN if expected_kw - found_kw else MATCH
     if not _latin(title, artists, rec["title"], rec["artist"]):
         return UNKNOWN
     if t >= TITLE_MATCH and a < ARTIST_MISMATCH and rec["artist"]:
@@ -218,7 +229,14 @@ def judge(
 
 def verify(path: str, title: str, artists: str) -> tuple[str, dict[str, Any]]:
     """Fingerprint `path` and judge it against the expected track. Never
-    raises. evidence["error"] marks an infrastructure failure (retry later)."""
+    raises. evidence["error"] marks an infrastructure failure (retry later);
+    evidence["rules"] is the RULES_VERSION that judged it."""
+    verdict, ev = _verify(path, title, artists)
+    ev["rules"] = RULES_VERSION
+    return verdict, ev
+
+
+def _verify(path: str, title: str, artists: str) -> tuple[str, dict[str, Any]]:
     if not enabled():
         return UNKNOWN, {"verdict": UNKNOWN, "reason": "disabled", "error": True}
     fp = fingerprint(path)

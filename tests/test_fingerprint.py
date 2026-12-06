@@ -47,6 +47,23 @@ class TestJudge:
         assert verdict == expected
         assert ev["verdict"] == expected
 
+    @pytest.mark.parametrize("title,artist,found,expected", [
+        # MusicBrainz keeps live/named-mix info out of the recording title:
+        # the right recording reads plain, so no verdict - never a rejection.
+        ("Hotel California - Live", "Eagles", rec("Hotel California", "Eagles"), "unknown"),
+        ("Bohemian Rhapsody - Live Aid", "Queen", rec("Bohemian Rhapsody", "Queen"), "unknown"),
+        ("Come Together - 2019 Mix", "The Beatles", rec("Come Together", "The Beatles"), "unknown"),
+        # Both live: a match.
+        ("Hotel California - Live", "Eagles", rec("Hotel California (live)", "Eagles"), "match"),
+        # A version the expected title lacks still rejects.
+        ("Hotel California", "Eagles", rec("Hotel California (live)", "Eagles"), "mismatch"),
+        ("Hotel California - Live", "Eagles", rec("Hotel California (remix)", "Eagles"), "mismatch"),
+        # A live title by another artist is still another recording.
+        ("Hotel California - Live", "Eagles", rec("Hotel California", "Gipsy Kings"), "mismatch"),
+    ])
+    def test_versions_missing_from_the_recording_title(self, title, artist, found, expected):
+        assert fpmod.judge([found], title, artist, 200.0)[0] == expected
+
     def test_length_contradiction_downgrades_a_mismatch(self):
         # A 3:20 file "identified" as a 10-minute recording: fingerprint collision.
         verdict, ev = fpmod.judge([rec("Eyes On Fire", "Blue Foundation", length=600)],
@@ -139,6 +156,22 @@ class TestVerify:
         verdict, ev = fpmod.verify("/x.flac", "Heart To Find", "Mat Joe")
         assert (verdict, ev["reason"], ev["error"]) == ("unknown", reason, True)
 
+    @pytest.mark.parametrize("results", [
+        [{"score": 0.9, "recordings": [{"title": "x", "artists": ["Mat Joe"]}]}],
+        [{"score": "high", "recordings": []}],
+        ["not a dict"],
+    ])
+    def test_malformed_response_is_unknown(self, monkeypatch, enabled, fpcalc, results):
+        _acoustid(monkeypatch, {"status": "ok", "results": results})
+        verdict, ev = fpmod.verify("/x.flac", "Heart To Find", "Mat Joe")
+        assert verdict == "unknown"
+        assert ev["error"] is True
+
+    def test_null_artist_name_is_tolerated(self, monkeypatch, enabled, fpcalc):
+        _acoustid(monkeypatch, {"status": "ok", "results": [{"score": 0.9, "recordings": [
+            {"title": "Heart To Find", "artists": [{"name": None}]}]}]})
+        assert fpmod.verify("/x.flac", "Heart To Find", "Mat Joe")[0] == "unknown"
+
     def test_network_error_is_unknown_and_never_logs_the_key(self, monkeypatch, enabled, fpcalc, caplog):
         def _post(url, **kw):
             raise fpmod.requests.ConnectionError(f"{url}?client={KEY}")
@@ -227,8 +260,9 @@ class TestScan:
 
         def _verify(p, t, a):
             calls.append(p)
-            return fpmod.judge([rec("Eyes On Fire", "Blue Foundation")], t, a, 200.0) \
+            v, ev = fpmod.judge([rec("Eyes On Fire", "Blue Foundation")], t, a, 200.0) \
                 if verdict == "mismatch" else (verdict, {"verdict": verdict, "reason": "x", "error": True})
+            return v, {**ev, "rules": fpmod.RULES_VERSION}
         monkeypatch.setattr(fpmod, "verify", _verify)
         return calls
 
@@ -244,10 +278,14 @@ class TestScan:
         monkeypatch.setattr(health, "RULES_VERSION", health.RULES_VERSION + 1)
         assert health.scan_step(conn) == (1, True)
         assert len(calls) == 1
+        # New judging rules re-fingerprint: an old false mismatch can't stick.
+        monkeypatch.setattr(fpmod, "RULES_VERSION", fpmod.RULES_VERSION + 1)
+        assert health.scan_step(conn) == (1, True)
+        assert len(calls) == 2
         # A changed file is.
         library.write_bytes(b"other audio")
         health.scan_step(conn)
-        assert len(calls) == 2
+        assert len(calls) == 3
 
     def test_enabling_the_key_rescans_and_failures_retry_later(self, conn, monkeypatch, library):
         monkeypatch.setattr(config, "ACOUSTID_API_KEY", "")

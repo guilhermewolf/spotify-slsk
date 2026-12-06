@@ -628,9 +628,12 @@ threaded through the download call chain. The real per-track cap is
   body only, 15 s timeout, one process-wide lock at 3 req/s, generic
   User-Agent). `judge`: recordings scoring < 0.80 are ignored; any recording
   with title >= 0.70 (difflib on folded titles, also without feat./brackets/
-  " - suffix") and artist >= 0.60 (best pair of `credited_names`) and no
-  `version_mismatch` -> match. Otherwise mismatch when a recording is a
-  different version, the same title by an artist < 0.30 (a cover), or a
+  " - suffix") and artist >= 0.60 (best pair of `credited_names`) and the
+  same `version_keywords` -> match. A recording with a version keyword the
+  expected title lacks (a remix of the original) -> mismatch; the reverse
+  ("X - Live", "X - 2019 Mix" vs plain "X", same artist) -> unknown, because
+  MusicBrainz keeps live/mix info in the disambiguation, not the title.
+  Otherwise mismatch when a recording is the same title by an artist < 0.30 (a cover), or a
   title sharing no `expected_title_tokens` word (difflib alone scores
   unrelated titles ~0.5); the last two only when every name folds to ASCII
   (a CJK name vs its romanisation is no evidence). A mismatch whose every
@@ -643,8 +646,10 @@ threaded through the download call chain. The real per-track cap is
   history, never blocklist); the `imported` event carries `fingerprint`.
   Reconcile never fingerprints. Scan: problem `fingerprint_mismatch`; the
   verdict is cached in `file_checks.evidence["fingerprint"]` with the file's
-  path/size/mtime (the import stores one too), reused while unchanged, even
-  across a RULES_VERSION bump; an infrastructure failure is retried after
+  path/size/mtime and `rules` (`fingerprint.RULES_VERSION`; bump it when
+  `judge` changes) - the import stores one too - and reused while all match,
+  even across a health RULES_VERSION bump. A malformed AcoustID body is an
+  infrastructure failure ("bad response"); an infrastructure failure is retried after
   24 h (`FINGERPRINT_RETRY_SECONDS`). With the feature on, a check without a
   usable cached verdict is not current, so adding a key and pressing Scan
   fingerprints the library. No schema change.
