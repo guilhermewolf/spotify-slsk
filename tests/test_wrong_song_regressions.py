@@ -109,6 +109,11 @@ WRONG_CANDIDATES = [
      "@@abc\\music\\Рахманинов\\Vespers (All-Night Vigil)\\06 Ave Maria.flac"),
     ("Dream", "Kris m", "Kris M A Real Bad Dream.flac"),
     ("Get Lucky", "Daft Punk", "Daft Punk - Get Lucky (DMC Hotmix).mp3"),
+    # Another remixer whose name starts with the expected one (prod 2026-12).
+    ("Club - Gabe Remix", "Fabø, Gabe",
+     "01 - Working Men's Club - Widow (Gabe Gurnsey Remix)(Explicit).flac"),
+    ("Club - Gabe Remix", "Fabø, Gabe", "Fabø - Club (Gabe Gurnsey Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu & Other Remix).flac"),
 ]
 
 
@@ -151,6 +156,16 @@ RIGHT_CANDIDATES = [
     ("The Scoop", "Format:B", "FormatB - The Scoop (Original Mix).flac"),
     ("Get Lucky", "Daft Punk",
      "Daft Punk, Pharrell Williams, Nile Rodgers - Get Lucky - USQX91300108.flac"),
+    # The same remixer, however the name spells the credit.
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Extended Remix).flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra - Super Flu Remix.flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "01 Azzecca - Mantra Super Flu RMX.flac"),
+    ("Mantra - Super Flu Remix", "Azzecca", "Azzecca - Mantra (Super Flu Remix) [Radio Edit].flac"),
+    ("Song - Walker & Royce Remix", "Artist", "Artist - Song (Walker and Royce Remix).flac"),
+    ("Song - Walker & Royce Remix", "Artist", "Artist - Song (Walker x Royce Remix).flac"),
+    ("Song - Kris M Remix", "Artist", "Artist - Song (Kris M (UK) Remix).flac"),
+    ("Song - Noisia VIP", "Artist", "Artist - Song (Noisia VIP Mix).flac"),
 ]
 
 
@@ -231,6 +246,7 @@ WRONG_TAGS = [
     ("Heart To Find (Dub)", "Mat Joe", "Heart To Find", "Mat Joe"),
     ("Heart To Find (Instrumental)", "Mat Joe", "Heart To Find", "Mat Joe"),
     ("A Real Bad Dream", "Kris m", "Dream", "Kris m"),
+    ("Club (Gabe Gurnsey Remix)", "Fabø", "Club - Gabe Remix", "Fabø, Gabe"),
 ]
 
 RIGHT_TAGS = [
@@ -248,6 +264,8 @@ RIGHT_TAGS = [
      "The Beatles"),
     ("Cold Outside (Kris M Remix)", "Toxic Wraith",
      "Cold Outside - Kris m Remix", "Toxic Wraith"),
+    ("Mantra (Super Flu Remix)", "Azzecca", "Mantra - Super Flu Remix", "Azzecca"),
+    ("Club - Gabe Remix", "Fabø, Gabe", "Club - Gabe Remix", "Fabø, Gabe"),
 ]
 
 
