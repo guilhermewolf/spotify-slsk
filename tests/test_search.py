@@ -285,6 +285,8 @@ class TestVersionTier:
 
     def test_plain_title(self):
         assert version_tier("Heart To Find.flac") == 2
+        assert version_tier("18-wily-body_work_(extended_mix).flac") == 0
+        assert version_tier("Loneliness (Extended).flac") == 0
 
     def test_remix_is_not_extended(self):
         # A remix is a different track rewrite, not the DJ extended cut.

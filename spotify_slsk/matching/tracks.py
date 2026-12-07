@@ -25,6 +25,7 @@ from .normalize import (
     FEAT_RE,
     NEUTRAL_TITLE_WORDS,
     VERSION_KEYWORDS,
+    artist_in,
     credited_names,
     expected_title_tokens,
     fold,
@@ -90,7 +91,12 @@ def _artists_overlap(a: str, b: str) -> bool:
     B = _split_artists(b)
     if not A or not B:
         return False
-    return bool(A.intersection(B))
+    if A & B:
+        return True
+    # Credits run together without separators ("Wina Mochakk" for "Mochakk,
+    # Wina"): a whole credited name inside the other side's credit counts.
+    fa, fb = fold(a), fold(b)
+    return any(artist_in(n, fb) for n in A) or any(artist_in(n, fa) for n in B)
 
 def _titles_token_equivalent(file_title: str, db_title: str) -> bool:
     ft = _tokenize(file_title)
@@ -129,7 +135,9 @@ def _content_words(title: str) -> set:
     words, fillers and years dropped; apostrophes and accents folded away
     ("Don't" == "Dont", "Mañana" == "Manana"). Bracket words are kept, so a
     remixer's name still counts."""
-    t = re.sub(r"['’`]", "", FEAT_RE.sub(" ", strip_web_noise(title)))
+    # "Carl Craig's Mix" is "Carl Craig Mix": a possessive is no new word.
+    t = re.sub(r"['’`]s\b", "", FEAT_RE.sub(" ", strip_web_noise(title)), flags=re.IGNORECASE)
+    t = re.sub(r"['’`]", "", t)
     return {
         w for w in fold(t).split()
         if w not in _FILLER_WORDS and not re.fullmatch(r"(?:19|20)\d\d", w)
@@ -163,7 +171,9 @@ def score_track_match(file_title: str, file_artist: str, db_title: str, db_artis
     which accepted "Your Eyes" for "Eyes On Fire" by someone else.
     """
     file_title = strip_web_noise(file_title)
-    title_sim = _similar(file_title, db_title)
+    # A feat. credit is not part of the song's name ("Blink feat. Julia
+    # Church" is "Blink"); the artist check covers who is credited.
+    title_sim = _similar(FEAT_RE.sub(" ", file_title), FEAT_RE.sub(" ", db_title))
     if not _artists_overlap(file_artist, db_artist):
         return 0.0, f"no_artist_overlap fuzzy(title={title_sim:.2f})"
     if not _version_matches(file_title, db_title, db_artist):

@@ -30,10 +30,12 @@ FEAT_RE = re.compile(
     re.IGNORECASE,
 )
 BRACKETS_RE = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
-# Credit separators. "/" is deliberately absent: it is part of names (AC/DC).
+# Credit separators. A bare "/" is part of names (AC/DC, Tri/xon); only a
+# spaced " / " or the fullwidth "／" separates. "x" may be the Cyrillic "х"
+# or "×" ("MEDUZA х Becky Hill").
 ARTIST_SPLIT_RE = re.compile(
-    r"\s*(?:,|;|&|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b"
-    r"|\s+x\s+|\s+vs\b\.?|\s+with\s+|\s+and\s+)\s*",
+    r"\s*(?:,|;|&|／|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b"
+    r"|\s+/\s+|\s+[xх×]\s+|\s+vs\b\.?|\s+with\s+|\s+and\s+)\s*",
     re.IGNORECASE,
 )
 
@@ -44,7 +46,7 @@ ARTIST_SPLIT_RE = re.compile(
 # "Mr. Brightside", "U.N.I.T.Y.", "Vol. 2" and "5.5" are left alone.
 _DOMAIN = (
     r"(?:https?://)?(?:www\.[\w-]+(?:\.[\w-]+)+"
-    r"|[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info|io|biz)\b)"
+    r"|[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ru|info|io|biz|pro)\b)"
 )
 WEB_NOISE_RE = re.compile(
     rf"\s*[\[\(\{{]\s*{_DOMAIN}\s*[\]\)\}}]|(?:\s+[-–—])?\s*{_DOMAIN}",
@@ -57,10 +59,17 @@ def strip_web_noise(text: str | None) -> str:
     return WEB_NOISE_RE.sub("", text or "").strip()
 
 
+# Letters NFKD leaves alone ("JØRD" is spelled "JoRD" by peers).
+_UNDECOMPOSABLE = str.maketrans({
+    "Ø": "O", "ø": "o", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe",
+    "ß": "ss", "Ł": "L", "ł": "l", "Đ": "D", "đ": "d", "Þ": "Th", "þ": "th",
+})
+
+
 def fold(text: str | None) -> str:
     """Lowercase, strip accents, collapse every non-alphanumeric run to a
     space, and spell "rmx" as "remix"."""
-    t = unicodedata.normalize("NFKD", text or "")
+    t = unicodedata.normalize("NFKD", (text or "").translate(_UNDECOMPOSABLE))
     t = "".join(c for c in t if not unicodedata.combining(c)).lower()
     return " ".join("remix" if w == "rmx" else w for w in re.findall(r"[^\W_]+", t))
 
@@ -213,8 +222,8 @@ def version_mismatch(expected_title: str, file_title: str, artist: str = "") -> 
 # orthogonal to `VERSION_KEYWORDS` / `version_mismatch` — those reject *wrong*
 # versions (e.g. Live when expecting Studio); this only ranks compatible ones.
 def version_tier(text: str) -> int:
-    t = (text or "").lower()
-    if re.search(r"\bextended\s+(mix|version|edit)\b", t):
+    t = (text or "").lower().replace("_", " ")  # "body_work_(extended_mix)"
+    if re.search(r"\bextended\b", t):  # "(Extended)", "Extended Mix", "Extended Remix"
         return 0
     if re.search(r"\boriginal\s+(mix|version)\b", t):
         return 1

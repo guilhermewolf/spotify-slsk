@@ -126,6 +126,42 @@ class TestVerifyFile:
                       "Other - Song (Extended Mix).flac", ("Heart To Find", "Mat Joe", 400.0, None))
         assert r["problems"] == []
 
+    def test_old_tags_without_the_remix_lose_to_the_file_name(self, conn, sandbox_dirs, tags):
+        # Prod: legacy imports kept the peer's tags, which dropped the remix.
+        _, pl = sandbox_dirs
+        r = _problems(conn, pl, tags, "t1", "Supersonic - Basstripper Remix", "Friction, Basstripper",
+                      "01 - Friction - Supersonic (Basstripper Remix)-MKD.flac",
+                      ("Supersonic", "Friction", 224.0, None), duration_ms=224_000)
+        assert r["problems"] == []
+
+    def test_bare_extended_is_a_longer_cut(self, conn, sandbox_dirs, tags):
+        _, pl = sandbox_dirs
+        r = _problems(conn, pl, tags, "t1", "Loneliness", "Robbie Doherty",
+                      "51. Robbie Doherty - Loneliness (Extended).flac",
+                      ("Loneliness", "Robbie Doherty", 370.0, None), duration_ms=230_000)
+        assert r["problems"] == []
+
+    @pytest.mark.parametrize("beatport,flagged", [
+        ({0: [362.0]}, False),   # Beatport knows a 6:02 cut: the file is it
+        ({0: [300.0]}, True),    # known cuts, none this long
+        ({}, True),              # Beatport has nothing: as before
+    ])
+    def test_a_beatport_cut_of_this_length_clears_duration(self, conn, sandbox_dirs, tags, beatport, flagged):
+        _, pl = sandbox_dirs
+        _add(conn, pl, "t1", "Give It Up", "Sam Girling", "Sam Girling - Give It Up.flac",
+             duration_ms=227_000)
+        tags["Sam Girling - Give It Up.flac"] = ("Give It Up", "Sam Girling", 362.0, None)
+        calls = []
+        r = health.verify_file(db.get_track(conn, "pl_x", "t1"), None,
+                               lambda: calls.append(1) or beatport)
+        assert ("duration_off" in r["problems"]) is flagged and calls == [1]
+
+    def test_beatport_is_not_asked_when_the_length_is_right(self, conn, sandbox_dirs, tags):
+        _, pl = sandbox_dirs
+        _add(conn, pl, "t1", "Give It Up", "Sam Girling", "a.flac", duration_ms=227_000)
+        tags["a.flac"] = ("Give It Up", "Sam Girling", 227.0, None)
+        health.verify_file(db.get_track(conn, "pl_x", "t1"), None, lambda: pytest.fail("looked up"))
+
     def test_missing_file(self, conn, sandbox_dirs, tags):
         _, pl = sandbox_dirs
         f = _add(conn, pl, "t1", "Heart To Find", "Mat Joe", "a.mp3")
