@@ -250,6 +250,11 @@ WRONG_TAGS = [
     ("Heart To Find (Instrumental)", "Mat Joe", "Heart To Find", "Mat Joe"),
     ("A Real Bad Dream", "Kris m", "Dream", "Kris m"),
     ("Club (Gabe Gurnsey Remix)", "Fabø", "Club - Gabe Remix", "Fabø, Gabe"),
+    # Production library scan (2026-12): wrong files the scan must keep flagging.
+    ("All The Way", "Ramones", "All The Way", "APE"),
+    ("Desire", "Gaddi", "Desire", "Zoldan"),
+    ("U Walk In", "Lutter", "Walk In", "Roman Heimerl"),
+    ("Lose Control (extended mix)", "MEDUZA х Becky Hill х Goodboys", "Lose Control", "Sparkee"),
 ]
 
 RIGHT_TAGS = [
@@ -309,6 +314,18 @@ RIGHT_ARTIST_TAGS = [
      "Warlord - Soul Mass Transit System Remix",
      "Daffy, Dominus, Riko Dan, Soul Mass Transit System"),
     ("Song", "Dominus [2]", "Song", "Dominus"),
+    # Production library scan (2026-12): right files flagged as wrong.
+    ("Unique Moment (Extended Mix)", "CamelPhat / Volkoder", "Unique Moment", "CAMELPHAT, Volkoder"),
+    ("Chemtrail Surfers (Extended Mix)", "Tallac ／ Yotto", "Chemtrail Surfers", "YOTTO, Tallac"),
+    ("Lose Control (extended mix)", "MEDUZA х Becky Hill х Goodboys",
+     "Lose Control", "MEDUZA, Becky Hill, Goodboys"),
+    ("Drown Me", "Wina Mochakk", "Drown Me", "Mochakk, Wina"),
+    ("What I Need", "Joel Corry Lekota", "What I Need", "Joel Corry, Lekota"),
+    ("Get Funky, Get Down (Extended Mix)", "JoRD", "Get Funky, Get Down", "JØRD"),
+    ("Angola (Carl Craig's Mix)", "Carl Craig & Pepe Bradock",
+     "Angola - Carl Craig Mix", "Cesária Evora, Carl Craig"),
+    ("Trip (Original Mix) heydj.pro", "Sub Focus, Metrik", "Trip", "Sub Focus, Metrik"),
+    ("Blink feat. Julia Church", "Kaskade", "Blink", "Kaskade, Julia Church"),
 ]
 
 
@@ -326,6 +343,10 @@ class TestArtistSplitting:
         assert _split_artists("A vs B") == {"a", "b"}
         assert _split_artists("A with B") == {"a", "b"}
         assert _split_artists("AC/DC") == {"ac dc"}
+        assert _split_artists("Tri/xon") == {"tri xon"}
+        assert _split_artists("A / B") == {"a", "b"}
+        assert _split_artists("A／B") == {"a", "b"}
+        assert _split_artists("A х B") == {"a", "b"}  # Cyrillic х
         assert _split_artists("Lil Nas X") == {"lil nas x"}
         assert _split_artists("Daft Punk") == {"daft punk"}
 

@@ -13,6 +13,7 @@ the next step continues where the last one stopped.
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
@@ -58,10 +59,11 @@ from ..matching.candidates import _duration_off, filename_match
 from ..matching.normalize import version_mismatch, version_tier
 from ..matching.quality import quality_of_file
 from ..matching.tracks import score_track_match
+from ..metadata import beatport
 from ..utils import fmt_duration, free_path
 
 # Bump when the identity rules below change: every file is re-verified once.
-RULES_VERSION = 3
+RULES_VERSION = 4
 
 # A differing ISRC alone is not a problem (singles, albums, remasters and
 # compilations carry different ISRCs for the same song): it is stored as
@@ -178,11 +180,17 @@ def is_current(check: dict[str, Any] | None, row: dict[str, Any]) -> bool:
     )
 
 
-def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> dict[str, Any]:
+def verify_file(
+    row: dict[str, Any],
+    previous: dict[str, Any] | None = None,
+    beatport_lengths: Callable[[], dict[int, list[float]]] | None = None,
+) -> dict[str, Any]:
     """Check one downloaded row's file. Returns save_file_check kwargs.
 
     `previous` lets an unchanged file reuse its spectrum verdict (the
     expensive part) when only the identity rules need re-running.
+    `beatport_lengths` (beatport.mix_lengths of the row's matches) is only
+    called when the length is off, so a lookup costs nothing for the rest.
     """
     path = row["path"]
     size, mtime = _stat(path)
@@ -218,7 +226,12 @@ def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> 
         evidence[ISRC_NOTE] = f"ISRC differs: file {file_isrc}, expected {expected_isrc}"
     if title and artist:
         if version_mismatch(row["name"], title, row["artists"]):
-            reasons["version_mismatch"] = f"tags say '{title}'"
+            # Older imports kept the peer's tags, which often drop the remix
+            # ("Supersonic" for "Supersonic (Basstripper Remix)"): a file
+            # name that is this exact version outweighs them.
+            name = os.path.join(os.path.basename(os.path.dirname(path)), os.path.basename(path))
+            if filename_match(name, row["name"], row["artists"])[1]:
+                reasons["version_mismatch"] = f"tags say '{title}'"
         elif not isrc_equal:
             score, scored = score_track_match(title, artist, row["name"], row["artists"])
             if score < config.MIN_MATCH_SCORE:
@@ -242,7 +255,15 @@ def verify_file(row: dict[str, Any], previous: dict[str, Any] | None = None) -> 
     if config.MAX_DURATION_DIFF_SECONDS > 0 and row.get("duration_ms") and length:
         expected = row["duration_ms"] / 1000
         longer_ok = version_tier(os.path.basename(path)) < version_tier(row["name"])
-        if _duration_off(length - expected, longer_ok=longer_ok):
+        off = _duration_off(length - expected, longer_ok=longer_ok)
+        if off and beatport_lengths:
+            # A Beatport cut of this track (strict match) with this length
+            # vouches for the file, named "Extended" or not.
+            lengths = beatport_lengths()
+            known = [s for cut in lengths.values() for s in cut]
+            evidence["beatport_lengths_s"] = sorted(round(s) for s in known) or None
+            off = not any(abs(length - s) <= config.MAX_DURATION_DIFF_SECONDS for s in known)
+        if off:
             reasons["duration_off"] = f"{fmt_duration(length)} vs {fmt_duration(expected)}"
             # Tags can't clear a file (every import writes the Spotify tags),
             # so the name is the other witness. Both must agree: a name that
@@ -314,12 +335,19 @@ def scan_step(
                 return checked, False
             heartbeat()
             try:
-                save_file_check(conn, table, row["id"], **verify_file(row, previous))
+                lengths = functools.partial(_beatport_lengths, conn, table, row["id"])
+                save_file_check(conn, table, row["id"], **verify_file(row, previous, lengths))
             except Exception:
                 logging.exception(f"[health] Could not check {row['path']}")
                 continue
             checked += 1
     return checked, True
+
+
+def _beatport_lengths(conn: sqlite3.Connection, table: str, track_id: str) -> dict[int, list[float]]:
+    """Known Beatport lengths per version tier; a lookup (daemon thread)
+    when the track was never searched, [] when Beatport is off."""
+    return beatport.mix_lengths(beatport.lookup(conn, table, track_id))
 
 
 def _inside(path: str, root: str) -> bool:

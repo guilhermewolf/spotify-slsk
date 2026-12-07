@@ -589,6 +589,11 @@ threaded through the download call chain. The real per-track cap is
 - **Wrong-song guards (do not loosen without a regression case).** ~15% of downloads once pointed at the wrong song; `tests/test_wrong_song_regressions.py` holds the real cases. The rules:
   - slskd peer paths use **backslashes** — always `remote_basename` (or `PeerFile.basename`), never `os.path.basename`. Candidates keep the full peer path in `filename` (slskd needs it to enqueue) and the real basename in `basename` (what `_tried` stores).
   - Candidate title evidence comes from the **basename only**: every expected title word (minus feat. credits, neutral words, years) must be present and make up ≥ `MIN_TITLE_COVERAGE` of the basename's title-ish words. Artist evidence must be a **whole name** (`artist_in`), and may come from the peer's folders (shares are `Artist\Album\NN - Title`). The title must also be named **outside the artist credit** (`_title_outside_credit`: artist "Don't Look Back" never makes "Don't Look Back (Movement 9)" the track "Back 2 Back"); title words that are artist words (a remixer) are exempt.
+  - Artist credits split on `,` `;` `&` feat./ft. `x` (also Cyrillic `х`, `×`) vs. with and,
+    a spaced ` / ` and the fullwidth `／`; a bare `/` is part of a name (AC/DC, Tri/xon).
+    `score_track_match` also accepts a whole credited name inside the other side's credit
+    (`artist_in`: "Wina Mochakk" for "Mochakk, Wina"). `fold` maps Ø/Æ/ß/Ł… that NFKD
+    keeps. `version_tier`: any "extended" (also bare "(Extended)", underscores as spaces) is 0.
   - Versions are compared **symmetrically** (`version_keywords`: remix, dub, vip, club mix, live, acoustic, instrumental, karaoke, cover, sped up, slowed, nightcore, 8d, bootleg, rework, flip, named "X Mix"/"X Edit"...). Original/Extended Mix, Radio Edit, Album Version and Remastered are neutral so `version_tier` can still prefer the Extended Mix. **Remixers** are compared too (`version_credits`/`remixer_mismatch`, inside `version_mismatch`): the words before the last Remix/Mix/Edit/Rework/VIP/Dub of each bracket or " - " segment, neutral/version words and "'s" trimmed, split on &/and/x/,; as whole names — "Gabe" is not "Gabe Gurnsey", "Super Flu Extended Remix" is "Super Flu". Each expected segment's names must be a file segment (or all of them one segment), so a title never mismatches itself. An unbracketed segment may lead with the expected core title ("Mantra Super Flu RMX"). A side that names nobody gives no verdict.
   - `score_track_match` requires an **artist overlap** and the same version (remixer included); there is no title-only accept.
   - A download is verified against the **requested track only** (`process_downloaded_file(..., track_id=)`); it is never re-homed onto another row. Only track-less calls (reconcile) use the playlist-wide `find_closest_match`.
@@ -629,8 +634,9 @@ threaded through the download call chain. The real per-track cap is
   so when the length is off (`_duration_off`, longer-cut allowance) the
   basename is checked with `filename_match` too: a failure flags
   `version_mismatch` or `title_artist_mismatch` ("filename: ..."); a name that only omits the artist,
-  or has no words ("a.flac"), does not. Either signal alone never flags
-  (RULES_VERSION 3). `filename_match` checks the version before the artist
+  or has no words ("a.flac"), does not. Either signal alone never flags.
+  A tags-only version mismatch is dropped when the file name passes `filename_match`
+  (legacy imports kept peer tags that omit the remix) (RULES_VERSION 4). `filename_match` checks the version before the artist
   for this.
 - **Fingerprint (AcoustID).** `importer/fingerprint.py`, on when
   `ACOUSTID_ENABLED` and `ACOUSTID_API_KEY` are set (`fingerprint.enabled()`).
@@ -727,7 +733,9 @@ threaded through the download call chain. The real per-track cap is
   over Spotify's length must be within the tolerance of a Beatport length of
   *that* mix (`mix_lengths`: tier → seconds); unknown mix → the old "any
   longer" allowance. Only ever tightens. The track page's interactive search
-  reads the cache only, and only while `BEATPORT_ENABLED`; the health scan does not use it. (2) `file_tags`:
+  reads the cache only, and only while `BEATPORT_ENABLED`. The health scan asks Beatport
+  (`lookup`, so a never-searched track is fetched) only for a file whose length is off: a
+  Beatport cut within the tolerance of the file's length clears `duration_off`. (2) `file_tags`:
   BPM (integer), initial key ("G Minor" → "Gm"), genre, label, catalog
   number — from the ISRC-equal match, else the mix the file names, else any
   match, and only if those agree on BPM and key; genre, label and catalog number
