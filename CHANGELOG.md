@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.3.2](https://github.com/guilhermewolf/spotify-slsk/compare/v2.3.1...v2.3.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **health:** stop flagging right files as wrong songs ([62fe731](https://github.com/guilhermewolf/spotify-slsk/commit/62fe731c115fa00e89a9d3e0d1fda72ca5117c74))
+* **health:** stop flagging right files as wrong songs ([fe9a6e5](https://github.com/guilhermewolf/spotify-slsk/commit/fe9a6e5ba1c40538d86da8262768a7a66ebf928b))
+
 ## [2.3.1](https://github.com/guilhermewolf/spotify-slsk/compare/v2.3.0...v2.3.1) (2026-12-06)
 
 
